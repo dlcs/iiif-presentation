@@ -98,4 +98,16 @@ public class PathParserTests
 
         actual.Should().BeNull();
     }
+
+    [Theory]
+    [InlineData("slug", "", "slug")]
+    [InlineData("parent/slug", "parent", "slug")]
+    [InlineData("grand/parent/slug", "grand/parent", "slug")]
+    public void SplitParentPathAndSlug_SplitsOnLastSeparator(string path, string expectedParent, string expectedSlug)
+    {
+        var (parentPath, slug) = PathParser.SplitParentPathAndSlug(path);
+
+        parentPath.Should().Be(expectedParent);
+        slug.Should().Be(expectedSlug);
+    }
 }

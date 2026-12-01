@@ -111,8 +111,10 @@ public static class PipelineHelper
         return manifest;
     }
 
-    // A pipeline is recognised if it's in Pipelines and its action is one that pipeline supports
-    private static bool IsKnownPipeline(PipelineItem pipelineItem) =>
+    /// <summary>
+    /// Whether the pipeline is recognised - its name is a known pipeline and its action is one that pipeline supports
+    /// </summary>
+    public static bool IsKnownPipeline(this PipelineItem pipelineItem) =>
         pipelineItem.Name != null &&
         PipelinesByName.TryGetValue(pipelineItem.Name, out var pipeline) &&
         pipeline.Actions.Contains(pipelineItem.Config?.Action, StringComparer.OrdinalIgnoreCase);

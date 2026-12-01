@@ -10,6 +10,7 @@ using Models.Database;
 using Models.Database.General;
 using Repository;
 using Repository.Helpers;
+using Repository.Paths;
 
 namespace API.Helpers;
 
@@ -132,7 +133,7 @@ public class HierarchicalRequestHelper(
         if (deserialized.Error != null) return (deserialized.Error, null);
         var resolvedId = deserialized.ResolvedId!;
 
-        var (urlParentPath, urlSlug) = SplitPath(fullPath);
+        var (urlParentPath, urlSlug) = PathParser.SplitParentPathAndSlug(fullPath);
 
         var (parentPathError, parentPath) = ReconcileId(urlParentPath, resolvedId.HierarchicalParentPath,
             UpsertErrorHelper.ParentSourcesDoNotMatch());
@@ -172,18 +173,6 @@ public class HierarchicalRequestHelper(
         if (resolvedId.IsError) return DeserializedRequest<T>.Failure(resolvedId.Error!);
 
         return DeserializedRequest<T>.Success(presentation, resolvedId);
-    }
-
-    /// <summary>
-    /// Splits a full hierarchical path (as addressed by a PUT) into the parent path (everything but the last
-    /// segment) and the slug (the last segment)
-    /// </summary>
-    private static (string parentPath, string slug) SplitPath(string fullPath)
-    {
-        var lastSeparator = fullPath.LastIndexOf('/');
-        return lastSeparator >= 0
-            ? (fullPath[..lastSeparator], fullPath[(lastSeparator + 1)..])
-            : (string.Empty, fullPath);
     }
 
     /// <summary>

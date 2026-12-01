@@ -94,6 +94,27 @@ public class ManifestController(
             invalidatesEtag: Request.Headers.IfMatch,
             cancellationToken: cancellationToken);
 
+    /// <summary>
+    /// Rebuild a Manifest from its stored original payload. Valid E-Tag must be provided.
+    /// An optional body containing a "pipeline" property replaces the stored payload's "pipeline" - any other
+    /// property is ignored
+    /// </summary>
+    [Authorize]
+    [RequireShowExtras]
+    [HttpPost("manifests/{id}/reprocess")]
+    public async Task<IActionResult> Reprocess(
+        [FromRoute] int customerId,
+        [FromRoute] string id,
+        CancellationToken cancellationToken)
+    {
+        var rawRequestBody = await Request.GetRawRequestBodyAsync(cancellationToken);
+
+        return await HandleUpsert(
+            new ReprocessManifest(customerId, id, Request.Headers.IfMatch, rawRequestBody),
+            invalidatesEtag: Request.Headers.IfMatch,
+            cancellationToken: cancellationToken);
+    }
+
     [Authorize]
     [RequireShowExtras]
     [HttpDelete("manifests/{id}")]

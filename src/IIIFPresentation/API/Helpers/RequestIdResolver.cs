@@ -50,9 +50,7 @@ public class RequestIdResolver(IOptions<PathSettings> options, IPathRewriteParse
             return ResolvedRequestId.ForFlatId(parsed.Resource);
         }
 
-        var lastSeparator = parsed.Resource.LastIndexOf('/');
-        var parentPath = lastSeparator >= 0 ? parsed.Resource[..lastSeparator] : string.Empty;
-        var slug = lastSeparator >= 0 ? parsed.Resource[(lastSeparator + 1)..] : parsed.Resource;
+        var (parentPath, slug) = PathParser.SplitParentPathAndSlug(parsed.Resource);
 
         return ResolvedRequestId.ForHierarchical(parentPath, slug);
     }

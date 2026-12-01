@@ -36,5 +36,7 @@ public enum ModifyCollectionType
     IdAlreadyExists = 32,
     MissingSlug = 33,
     ProhibitedSlug = 34,
+    NoStoredPayload = 35,
+    UnknownPipeline = 36,
     Unknown = 1000
 }
