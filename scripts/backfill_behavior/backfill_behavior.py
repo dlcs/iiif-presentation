@@ -12,6 +12,7 @@ to --start-after to resume an interrupted run.
 """
 import argparse
 import json
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -27,16 +28,19 @@ PRESENTATION_BEHAVIORS = {"public-iiif", "storage-collection"}
 # manifests: wherever behavior count = 0
 # collections: non-storage collections whose behavior is empty or only public-iiif
 RESOURCE_FILTERS = {
-    "manifests": "cardinality(behavior) = 0"
+    "manifests": "cardinality(behavior) = 0",
     "collections": "NOT ('storage-collection' = ANY(behavior)) AND behavior <@ ARRAY['public-iiif']::text[]",
 }
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--connection-string", required=True,
-                        help="libpq connection string, e.g. 'host=localhost dbname=presentation user=postgres'")
-    parser.add_argument("--bucket", required=True, help="Presentation storage bucket name")
+    parser.add_argument("--connection-string", default=os.environ.get("CONNECTION_STRING"),
+                        help="libpq connection string, e.g. 'host=localhost dbname=presentation user=postgres', or "
+                             "an Npgsql one, e.g. 'Server=localhost;Database=presentation;User Id=postgres' "
+                             "(default: CONNECTION_STRING environment variable)")
+    parser.add_argument("--bucket", default=os.environ.get("BUCKET"),
+                        help="Presentation storage bucket name (default: BUCKET environment variable)")
     parser.add_argument("--profile", help="AWS profile to use (defaults to standard credential chain)")
     parser.add_argument("--region", default="eu-west-1", help="AWS region (default: eu-west-1)")
     parser.add_argument("--customer", type=int, help="Only backfill resources for this customer")
@@ -52,6 +56,10 @@ def parse_args():
                         help="Read from S3 and list every change that would be made, without writing")
 
     args = parser.parse_args()
+    if not args.connection_string:
+        parser.error("--connection-string or the CONNECTION_STRING environment variable is required")
+    if not args.bucket:
+        parser.error("--bucket or the BUCKET environment variable is required")
     if args.start_after is not None:
         if not args.type or len(args.type) != 1:
             parser.error("--start-after requires exactly one --type")
@@ -64,6 +72,96 @@ def parse_key(parser, value):
     if not sep or not resource_id or not customer_id.isdigit():
         parser.error(f"--start-after must be in the form CUSTOMER_ID/ID, got '{value}'")
     return int(customer_id), resource_id
+
+
+# Npgsql connection string keywords (lower case, spaces removed) and their libpq equivalents
+NPGSQL_KEYWORDS = {
+    "host": "host",
+    "server": "host",
+    "port": "port",
+    "database": "dbname",
+    "db": "dbname",
+    "username": "user",
+    "userid": "user",
+    "user": "user",
+    "uid": "user",
+    "password": "password",
+    "pwd": "password",
+    "sslmode": "sslmode",
+    "timeout": "connect_timeout",
+    "applicationname": "application_name",
+}
+
+# Npgsql SSL Mode values and their libpq equivalents
+NPGSQL_SSL_MODES = {
+    "disable": "disable",
+    "allow": "allow",
+    "prefer": "prefer",
+    "require": "require",
+    "verifyca": "verify-ca",
+    "verifyfull": "verify-full",
+}
+
+
+def connection_params(connection_string):
+    """
+    Keyword arguments for psycopg2.connect. A libpq connection string or URI is passed through as `dsn`; an Npgsql
+    connection string (semicolon separated) is converted to libpq keywords. Npgsql-only keywords are ignored.
+    """
+    if ";" not in connection_string:
+        return {"dsn": connection_string}
+
+    params = {}
+    for name, value in parse_npgsql(connection_string):
+        keyword = NPGSQL_KEYWORDS.get(name.replace(" ", "").lower())
+        if keyword is None:
+            print(f"Ignoring connection string keyword '{name}'", file=sys.stderr)
+            continue
+        if keyword == "sslmode":
+            value = NPGSQL_SSL_MODES.get(value.replace("-", "").lower(), value)
+        params[keyword] = value
+    return params
+
+
+def parse_npgsql(connection_string):
+    """Yield (name, value) pairs from an Npgsql connection string. Values may be quoted with ' or \", where a doubled
+    quote is a literal quote"""
+    i, length = 0, len(connection_string)
+    while i < length:
+        end = connection_string.find("=", i)
+        if end == -1:
+            if connection_string[i:].strip(" ;"):
+                raise ValueError("Invalid connection string: keyword without a value")
+            return
+        name = connection_string[i:end].strip(" ;")
+        i = end + 1
+        while i < length and connection_string[i] == " ":
+            i += 1
+
+        if i < length and connection_string[i] in "'\"":
+            quote, value, i = connection_string[i], [], i + 1
+            while True:
+                if i >= length:
+                    raise ValueError(f"Invalid connection string: unterminated quoted value for '{name}'")
+                if connection_string[i] == quote:
+                    if i + 1 < length and connection_string[i + 1] == quote:
+                        value.append(quote)
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                value.append(connection_string[i])
+                i += 1
+            value = "".join(value)
+            end = connection_string.find(";", i)
+            i = length if end == -1 else end + 1
+        else:
+            end = connection_string.find(";", i)
+            end = length if end == -1 else end
+            value = connection_string[i:end].strip()
+            i = end + 1
+
+        yield name, value
 
 
 def read_behavior(s3, bucket, key):
@@ -167,7 +265,7 @@ def main():
     session = boto3.Session(profile_name=args.profile, region_name=args.region)
     s3 = session.client("s3", config=Config(max_pool_connections=args.workers))
 
-    with psycopg2.connect(args.connection_string) as conn, ThreadPoolExecutor(max_workers=args.workers) as executor:
+    with psycopg2.connect(**connection_params(args.connection_string)) as conn, ThreadPoolExecutor(max_workers=args.workers) as executor:
         for table in args.type or RESOURCE_FILTERS.keys():
             backfill(conn, s3, executor, args, table, args.start_after)
 

@@ -45,6 +45,13 @@ python backfill_behavior.py --connection-string "..." --bucket my-presentation-s
   --type manifests --start-after 2/a1b2c3d4
 ```
 
+`--connection-string` accepts a libpq connection string or URI, or an Npgsql connection string as used by the API
+(e.g. `Server=localhost;Port=5432;Database=presentation;User Id=postgres;Password=...`), which is converted to libpq
+keywords. Npgsql-only keywords, such as `Include Error Detail`, are ignored.
+
+If `--connection-string` or `--bucket` aren't passed, they're read from the `CONNECTION_STRING` and `BUCKET`
+environment variables, so they can be supplied to a container without putting the connection string in its command.
+
 Optional arguments:
 
 * `--dry-run` - read from S3 and list each resource that would be updated, with its current and new behaviors,
