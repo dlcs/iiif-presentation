@@ -9,7 +9,14 @@ public enum JobServices
 {
     None          = 0,
     Search        = 1 << 0,
-    // 1 << 1 was Autocomplete, retired by text-services (autocomplete is provided by Search). Don't reuse it.
+
+    /// <summary>
+    /// Retired: autocomplete is now provided by <see cref="Search"/>. Kept so the value isn't reused. It isn't an
+    /// allowed "output" value.
+    /// </summary>
+    [Obsolete("Autocomplete is provided by Search. This value is ignored and must not be reused.", true)]
+    Autocomplete  = 1 << 1,
+
     FullText      = 1 << 2,
     Annotations   = 1 << 3,
     Pdf           = 1 << 4,

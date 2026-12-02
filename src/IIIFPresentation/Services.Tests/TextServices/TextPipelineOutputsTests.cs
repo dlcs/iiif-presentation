@@ -66,18 +66,21 @@ public class TextPipelineOutputsTests
     }
 
     [Theory]
-    [InlineData(null, PipelineJobStatus.CompletedWithOnlyPdf)]
-    [InlineData(new[] { "All" }, PipelineJobStatus.CompletedWithOnlyPdf)]
-    [InlineData(new[] { "Search", "Pdf" }, PipelineJobStatus.CompletedWithOnlyPdf)]
-    [InlineData(new[] { "Pdf" }, PipelineJobStatus.Completed)]
-    [InlineData(new[] { "Pdf", "TextAugmented" }, PipelineJobStatus.Completed)]
-    [InlineData(new[] { "Search" }, PipelineJobStatus.CompletedNoOperation)]
-    [InlineData(new[] { "Search", "FullText" }, PipelineJobStatus.CompletedNoOperation)]
-    public void GetCompletedStatus_ReturnsExpected_WhenNoWordsFound(string[]? output, PipelineJobStatus expected)
+    [InlineData(null, PipelineJobStatus.Completed, PipelineHelper.TextPipeline.OnlyPdfWarning)]
+    [InlineData(new[] { "All" }, PipelineJobStatus.Completed, PipelineHelper.TextPipeline.OnlyPdfWarning)]
+    [InlineData(new[] { "Search", "Pdf" }, PipelineJobStatus.Completed, PipelineHelper.TextPipeline.OnlyPdfWarning)]
+    [InlineData(new[] { "Pdf" }, PipelineJobStatus.Completed, null)]
+    [InlineData(new[] { "Pdf", "TextAugmented" }, PipelineJobStatus.Completed, null)]
+    [InlineData(new[] { "Search" }, PipelineJobStatus.CompletedNoOperation,
+        PipelineHelper.TextPipeline.NoTextFoundWarning)]
+    [InlineData(new[] { "Search", "FullText" }, PipelineJobStatus.CompletedNoOperation,
+        PipelineHelper.TextPipeline.NoTextFoundWarning)]
+    public void GetCompletedStatus_ReturnsExpected_WhenNoWordsFound(string[]? output, PipelineJobStatus expectedStatus,
+        string? expectedWarning)
     {
         var config = new TextPipelineConfig { Output = output?.ToList() };
 
-        config.GetCompletedStatus(totalWordCount: 0).Should().Be(expected);
+        config.GetCompletedStatus(totalWordCount: 0).Should().Be((expectedStatus, expectedWarning));
     }
 
     [Fact]
@@ -85,7 +88,7 @@ public class TextPipelineOutputsTests
     {
         var config = new TextPipelineConfig { Output = ["Pdf"], PdfCoverPage = "http://cover.page/sample.pdf" };
 
-        config.GetCompletedStatus(totalWordCount: 0).Should().Be(PipelineJobStatus.Completed);
+        config.GetCompletedStatus(totalWordCount: 0).Should().Be((PipelineJobStatus.Completed, (string?)null));
     }
 
     [Theory]
@@ -96,7 +99,7 @@ public class TextPipelineOutputsTests
     {
         var config = new TextPipelineConfig { Output = output == null ? null : [output] };
 
-        config.GetCompletedStatus(totalWordCount: 10).Should().Be(PipelineJobStatus.Completed);
+        config.GetCompletedStatus(totalWordCount: 10).Should().Be((PipelineJobStatus.Completed, (string?)null));
     }
 
     [Theory]

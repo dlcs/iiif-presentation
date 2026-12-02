@@ -484,6 +484,7 @@ public class ManifestConverterTests
                     ManifestId = "id", CustomerId = 1,
                     JobType = PipelineJobType.TextService,
                     Status = PipelineJobStatus.CompletedNoOperation,
+                    Warning = PipelineHelper.TextPipeline.NoTextFoundWarning,
                     Created = DateTime.UtcNow,
                     Finished = DateTime.UtcNow
                 }

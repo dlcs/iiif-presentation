@@ -175,13 +175,14 @@ public class TextServiceJobCompletionMessageHandlerTests
     }
 
     [Theory]
-    [InlineData(null, PipelineJobStatus.CompletedWithOnlyPdf)]
-    [InlineData(new[] { "All" }, PipelineJobStatus.CompletedWithOnlyPdf)]
-    [InlineData(new[] { "Search", "Pdf" }, PipelineJobStatus.CompletedWithOnlyPdf)]
-    [InlineData(new[] { "Pdf" }, PipelineJobStatus.Completed)]
-    [InlineData(new[] { "Search" }, PipelineJobStatus.CompletedNoOperation)]
-    public async Task HandleMessage_SetsStatusFromRequestedOutputs_WhenTotalWordCountIsZero(string[]? output,
-        PipelineJobStatus expected)
+    [InlineData(null, PipelineJobStatus.Completed, PipelineHelper.TextPipeline.OnlyPdfWarning)]
+    [InlineData(new[] { "All" }, PipelineJobStatus.Completed, PipelineHelper.TextPipeline.OnlyPdfWarning)]
+    [InlineData(new[] { "Search", "Pdf" }, PipelineJobStatus.Completed, PipelineHelper.TextPipeline.OnlyPdfWarning)]
+    [InlineData(new[] { "Pdf" }, PipelineJobStatus.Completed, null)]
+    [InlineData(new[] { "Search" }, PipelineJobStatus.CompletedNoOperation,
+        PipelineHelper.TextPipeline.NoTextFoundWarning)]
+    public async Task HandleMessage_SetsStatusAndWarningFromRequestedOutputs_WhenTotalWordCountIsZero(
+        string[]? output, PipelineJobStatus expectedStatus, string? expectedWarning)
     {
         var manifestId =
             TestIdentifiers.IdWithSuffix(suffix: $"_no_text_{string.Join('_', output ?? ["default"])}");
@@ -198,7 +199,8 @@ public class TextServiceJobCompletionMessageHandlerTests
         (await sut.HandleMessage(message, CancellationToken.None)).Should().BeTrue();
 
         var job = dbContext.PipelineJobs.Single(p => p.ManifestId == manifestId);
-        job.Status.Should().Be(expected);
+        job.Status.Should().Be(expectedStatus);
+        job.Warning.Should().Be(expectedWarning);
     }
 
     [Fact]

@@ -415,6 +415,10 @@ namespace Repository.Migrations
                         .HasColumnType("text")
                         .HasColumnName("status");
 
+                    b.Property<string>("Warning")
+                        .HasColumnType("text")
+                        .HasColumnName("warning");
+
                     b.HasKey("Id")
                         .HasName("pk_pipeline_jobs");
 

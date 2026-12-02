@@ -247,7 +247,6 @@ public class PipelineHelperTests
     [Theory]
     [InlineData(PipelineJobStatus.Completed, true)]
     [InlineData(PipelineJobStatus.CompletedNoOperation, true)]
-    [InlineData(PipelineJobStatus.CompletedWithOnlyPdf, true)]
     [InlineData(PipelineJobStatus.Failed, true)]
     [InlineData(PipelineJobStatus.FailedToSubmit, true)]
     [InlineData(PipelineJobStatus.Waiting, false)]
@@ -258,28 +257,28 @@ public class PipelineHelperTests
         status.IsFinished().Should().Be(expected);
     }
 
-    [Theory]
-    [InlineData(PipelineJobStatus.CompletedNoOperation, PipelineHelper.TextPipeline.NoTextFoundWarning)]
-    [InlineData(PipelineJobStatus.CompletedWithOnlyPdf, PipelineHelper.TextPipeline.OnlyPdfWarning)]
-    public void ToPipelineItem_SetsWarning_ForStatusesWithWarnings(PipelineJobStatus status, string expected)
+    [Fact]
+    public void ToPipelineItem_SetsWarning_FromJob()
     {
         var job = new PipelineJob
         {
             ManifestId = "id", CustomerId = 1,
             JobType = PipelineJobType.TextService,
-            Status = status
+            Status = PipelineJobStatus.Completed,
+            Warning = PipelineHelper.TextPipeline.OnlyPdfWarning
         };
 
         var result = job.ToPipelineItem();
 
-        result.Warning.Should().Be(expected);
+        result.Warning.Should().Be(PipelineHelper.TextPipeline.OnlyPdfWarning);
     }
 
     [Theory]
     [InlineData(PipelineJobStatus.Completed)]
+    [InlineData(PipelineJobStatus.CompletedNoOperation)]
     [InlineData(PipelineJobStatus.Failed)]
     [InlineData(PipelineJobStatus.Waiting)]
-    public void ToPipelineItem_WarningIsNull_ForOtherStatuses(PipelineJobStatus status)
+    public void ToPipelineItem_WarningIsNull_WhenJobHasNoWarning(PipelineJobStatus status)
     {
         var job = new PipelineJob
         {
@@ -321,18 +320,6 @@ public class PipelineHelperTests
         var job = new PipelineJob { ManifestId = "id", CustomerId = 1, JobType = (PipelineJobType)999 };
 
         job.ToPipelineItem().Name.Should().Be("unknown");
-    }
-
-    [Fact]
-    public void ToPipelineItem_WarningIsNull_WhenJobTypeNotRecognised()
-    {
-        var job = new PipelineJob
-        {
-            ManifestId = "id", CustomerId = 1, JobType = (PipelineJobType)999,
-            Status = PipelineJobStatus.CompletedNoOperation
-        };
-
-        job.ToPipelineItem().Warning.Should().BeNull();
     }
 
     [Fact]

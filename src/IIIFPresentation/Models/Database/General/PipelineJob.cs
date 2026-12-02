@@ -27,6 +27,11 @@ public class PipelineJob : ICustomerEntity
 
     public string? Error { get; set; }
 
+    /// <summary>
+    /// Warning about how the job finished, e.g. a job that completed without producing everything requested
+    /// </summary>
+    public string? Warning { get; set; }
+
     public DateTime Created { get; set; }
 
     public DateTime? Finished { get; set; }
@@ -56,8 +61,7 @@ public enum PipelineJobStatus
     Failed = 3,
     NotSubmitted = 1000,
     FailedToSubmit = 1001,
-    CompletedNoOperation = 1002,
-    CompletedWithOnlyPdf = 1003
+    CompletedNoOperation = 1002
 }
 
 public enum PipelineJobType
@@ -72,6 +76,5 @@ public static class PipelineJobStatusX
     /// </summary>
     public static bool IsFinished(this PipelineJobStatus status) =>
         status is PipelineJobStatus.Completed or PipelineJobStatus.CompletedNoOperation
-            or PipelineJobStatus.CompletedWithOnlyPdf
             or PipelineJobStatus.Failed or PipelineJobStatus.FailedToSubmit;
 }

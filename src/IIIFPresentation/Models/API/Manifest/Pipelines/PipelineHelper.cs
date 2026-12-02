@@ -17,27 +17,16 @@ public static class PipelineHelper
     }
 
     /// <summary>
-    /// A recognised pipeline: the type of job it's stored as, the actions it supports, the type of its config and the
-    /// warning shown for a job with each status
+    /// A recognised pipeline: the type of job it's stored as, the actions it supports and the type of its config
     /// </summary>
-    private record PipelineDefinition(
-        string Name,
-        PipelineJobType JobType,
-        string[] Actions,
-        Type ConfigType,
-        IReadOnlyDictionary<PipelineJobStatus, string> Warnings);
+    private record PipelineDefinition(string Name, PipelineJobType JobType, string[] Actions, Type ConfigType);
 
     /// <summary>
     /// Every recognised pipeline. Adding a pipeline only needs an entry here.
     /// </summary>
     private static readonly PipelineDefinition[] Pipelines =
     [
-        new(TextPipeline.Name, PipelineJobType.TextService, TextPipeline.Actions, typeof(TextPipelineConfig),
-            new Dictionary<PipelineJobStatus, string>
-            {
-                [PipelineJobStatus.CompletedNoOperation] = TextPipeline.NoTextFoundWarning,
-                [PipelineJobStatus.CompletedWithOnlyPdf] = TextPipeline.OnlyPdfWarning
-            })
+        new(TextPipeline.Name, PipelineJobType.TextService, TextPipeline.Actions, typeof(TextPipelineConfig))
     ];
 
     private static readonly Dictionary<string, PipelineDefinition> PipelinesByName =
@@ -147,7 +136,7 @@ public static class PipelineHelper
             Config = job.GetConfig(),
             Status = job.Status.ToString(),
             Error = job.Error,
-            Warning = pipeline?.Warnings.GetValueOrDefault(job.Status),
+            Warning = job.Warning,
             Created = job.Created,
             Finished = job.Finished
         };
