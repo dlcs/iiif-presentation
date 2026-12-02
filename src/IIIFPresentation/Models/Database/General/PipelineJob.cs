@@ -27,6 +27,11 @@ public class PipelineJob : ICustomerEntity
 
     public string? Error { get; set; }
 
+    /// <summary>
+    /// Warning about how the job finished, e.g. a job that completed without producing everything requested
+    /// </summary>
+    public string? Warning { get; set; }
+
     public DateTime Created { get; set; }
 
     public DateTime? Finished { get; set; }

@@ -258,25 +258,27 @@ public class PipelineHelperTests
     }
 
     [Fact]
-    public void ToPipelineItem_SetsWarning_WhenStatusIsCompletedNoOperation()
+    public void ToPipelineItem_SetsWarning_FromJob()
     {
         var job = new PipelineJob
         {
             ManifestId = "id", CustomerId = 1,
             JobType = PipelineJobType.TextService,
-            Status = PipelineJobStatus.CompletedNoOperation
+            Status = PipelineJobStatus.Completed,
+            Warning = PipelineHelper.TextPipeline.OnlyPdfWarning
         };
 
         var result = job.ToPipelineItem();
 
-        result.Warning.Should().Be(PipelineHelper.TextPipeline.NoTextFoundWarning);
+        result.Warning.Should().Be(PipelineHelper.TextPipeline.OnlyPdfWarning);
     }
 
     [Theory]
     [InlineData(PipelineJobStatus.Completed)]
+    [InlineData(PipelineJobStatus.CompletedNoOperation)]
     [InlineData(PipelineJobStatus.Failed)]
     [InlineData(PipelineJobStatus.Waiting)]
-    public void ToPipelineItem_WarningIsNull_ForOtherStatuses(PipelineJobStatus status)
+    public void ToPipelineItem_WarningIsNull_WhenJobHasNoWarning(PipelineJobStatus status)
     {
         var job = new PipelineJob
         {
@@ -318,18 +320,6 @@ public class PipelineHelperTests
         var job = new PipelineJob { ManifestId = "id", CustomerId = 1, JobType = (PipelineJobType)999 };
 
         job.ToPipelineItem().Name.Should().Be("unknown");
-    }
-
-    [Fact]
-    public void ToPipelineItem_WarningIsNull_WhenJobTypeNotRecognised()
-    {
-        var job = new PipelineJob
-        {
-            ManifestId = "id", CustomerId = 1, JobType = (PipelineJobType)999,
-            Status = PipelineJobStatus.CompletedNoOperation
-        };
-
-        job.ToPipelineItem().Warning.Should().BeNull();
     }
 
     [Fact]
