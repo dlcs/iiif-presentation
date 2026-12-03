@@ -1,8 +1,6 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
 using Amazon.S3;
-using API.Infrastructure.Helpers;
-using API.Infrastructure.Validation;
 using API.Tests.Integration.Infrastructure;
 using Core.Response;
 using IIIF.Presentation.V3;
@@ -10,9 +8,9 @@ using IIIF.Presentation.V3.Annotation;
 using IIIF.Presentation.V3.Strings;
 using IIIF.Serialisation;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Models.API.General;
 using Models.API.Manifest;
+using Models.API.Manifest.Pipelines;
 using Models.Database.General;
 using Repository;
 using Test.Helpers;
@@ -627,5 +625,57 @@ public class ModifyManifestUpdateTests : IClassFixture<PresentationAppFactory<Pr
         
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("flurb", "Index")] // unknown pipeline name
+    [InlineData("text", "Process")] // known pipeline name, but unknown action
+    public async Task PutFlatId_Update_BadRequest_IfPipelineUnknown(string name, string action)
+    {
+        // Arrange
+        var dbManifest = (await dbContext.Manifests.AddTestManifest()).Entity;
+        await dbContext.SaveChangesAsync();
+        var manifest = dbManifest.ToPresentationManifest(parent: RootCollection.Id);
+        manifest.Pipeline = [new PipelineItem { Name = name, Config = new PipelineConfig { Action = action } }];
+
+        var requestMessage =
+            HttpRequestMessageBuilder.GetPrivateRequest(HttpMethod.Put, $"{Customer}/manifests/{dbManifest.Id}",
+                manifest.AsJson(), dbContext.GetETag(dbManifest));
+
+        // Act
+        var response = await httpClient.AsCustomer().SendAsync(requestMessage);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var error = await response.ReadAsPresentationResponseAsync<Error>();
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/UnknownPipeline");
+    }
+
+    [Theory]
+    [InlineData("flurb", "Index")] // unknown pipeline name
+    [InlineData("text", "Process")] // known pipeline name, but unknown action
+    public async Task PutHierarchical_BadRequest_IfPipelineUnknown(string name, string action)
+    {
+        // Arrange
+        var slug = TestIdentifiers.IdWithSuffix(suffix: $"{name}{action}");
+        var manifest = new PresentationManifest
+        {
+            Pipeline = [new PipelineItem { Name = name, Config = new PipelineConfig { Action = action } }]
+        };
+
+        var requestMessage =
+            HttpRequestMessageBuilder.GetPrivateRequest(HttpMethod.Put, $"{Customer}/{slug}", manifest.AsJson());
+
+        // Act
+        var response = await httpClient.AsCustomer().SendAsync(requestMessage);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var error = await response.ReadAsPresentationResponseAsync<Error>();
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/UnknownPipeline");
+
+        dbContext.Hierarchy.Any(h => h.Slug == slug).Should().BeFalse("nothing is created for a rejected request");
     }
 }

@@ -1,3 +1,4 @@
+using API.Features.Common.Helpers;
 using API.Features.Manifest.Helpers;
 using API.Features.Manifest.Validators;
 using API.Helpers;
@@ -7,6 +8,7 @@ using MediatR;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Models.API.Manifest;
+using Models.API.Manifest.Pipelines;
 using Services.Manifests.Settings;
 using DbManifest = Models.Database.Collections.Manifest;
 
@@ -52,7 +54,9 @@ public class UpsertHierarchicalManifestHandler(
             cancellationToken);
         if (error != null) return error;
 
-        var upsertRequest = new UpsertManifestRequest(context!.ResourceId, request.ETag, request.CustomerId,
+        if (context!.Presentation.HasUnknownPipeline()) return UpsertErrorHelper.UnknownPipeline();
+
+        var upsertRequest = new UpsertManifestRequest(context.ResourceId, request.ETag, request.CustomerId,
             context.Presentation, request.RawRequestBody, request.CreateSpace,
             new ResolvedLocation(context.ParentPath, context.Slug));
 

@@ -82,7 +82,7 @@ public class ReprocessManifestHandler(
         var presentationManifest = deserialized.ConvertedIIIF!;
 
         // An explicitly requested pipeline must be one we can run, rather than being silently dropped
-        if (pipelineOverride != null && presentationManifest.Pipeline?.Any(p => !p.IsKnownPipeline()) == true)
+        if (pipelineOverride != null && presentationManifest.HasUnknownPipeline())
         {
             return UpsertErrorHelper.UnknownPipeline();
         }

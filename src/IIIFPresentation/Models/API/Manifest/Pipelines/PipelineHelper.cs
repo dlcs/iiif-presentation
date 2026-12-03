@@ -112,6 +112,12 @@ public static class PipelineHelper
     }
 
     /// <summary>
+    /// Whether any of the manifest's pipelines is not recognised (see <see cref="IsKnownPipeline"/>)
+    /// </summary>
+    public static bool HasUnknownPipeline(this PresentationManifest manifest) =>
+        manifest.Pipeline?.Any(pipelineItem => !IsKnownPipeline(pipelineItem)) == true;
+
+    /// <summary>
     /// Whether the pipeline is recognised - its name is a known pipeline and its action is one that pipeline supports
     /// </summary>
     public static bool IsKnownPipeline(this PipelineItem pipelineItem) =>
