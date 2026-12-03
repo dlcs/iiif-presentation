@@ -71,6 +71,18 @@ public static class PathParser
     /// </summary>
     public static int FullPathTypeIndex => 2;
 
+    /// <summary>
+    /// Splits a hierarchical path (without customer) into the parent path - everything but the last element, empty
+    /// for a resource directly under the root - and the slug, the last element
+    /// </summary>
+    public static (string parentPath, string slug) SplitParentPathAndSlug(string hierarchicalPath)
+    {
+        var lastSeparator = hierarchicalPath.LastIndexOf(PathSeparator);
+        return lastSeparator >= 0
+            ? (hierarchicalPath[..lastSeparator], hierarchicalPath[(lastSeparator + 1)..])
+            : (string.Empty, hierarchicalPath);
+    }
+
     public static Uri GetParentUriFromPublicId(string publicId) => 
         new(publicId[..publicId.LastIndexOf(PathSeparator)]);
 

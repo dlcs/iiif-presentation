@@ -36,6 +36,41 @@ public class PipelineHelperTests
         manifest.HasPipelineJob().Should().BeTrue();
     }
 
+    [Fact]
+    public void HasUnknownPipeline_ReturnsFalse_WhenPipelineIsNull()
+    {
+        var manifest = new PresentationManifest { Pipeline = null };
+
+        manifest.HasUnknownPipeline().Should().BeFalse();
+    }
+
+    [Fact]
+    public void HasUnknownPipeline_ReturnsFalse_WhenAllPipelinesKnown()
+    {
+        var manifest = new PresentationManifest
+        {
+            Pipeline = [new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = "Index" } }]
+        };
+
+        manifest.HasUnknownPipeline().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("flurb", "Index")] // unknown pipeline name
+    [InlineData("text", "Process")] // known pipeline name, but unknown action
+    public void HasUnknownPipeline_ReturnsTrue_WhenAnyPipelineUnknown(string name, string action)
+    {
+        var manifest = new PresentationManifest
+        {
+            Pipeline =
+            [
+                new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = "Index" } },
+                new PipelineItem { Name = name, Config = new PipelineConfig { Action = action } }
+            ]
+        };
+
+        manifest.HasUnknownPipeline().Should().BeTrue();
+    }
 
     [Fact]
     public void RemoveInvalidPipelines_DoesNothing_WhenPipelineIsNull()

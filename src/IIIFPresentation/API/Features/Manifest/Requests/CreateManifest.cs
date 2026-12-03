@@ -1,3 +1,4 @@
+using API.Features.Common.Helpers;
 using API.Helpers;
 using API.Infrastructure.Requests;
 using MediatR;
@@ -31,8 +32,10 @@ public class CreateManifestHandler(IManifestWrite manifestService, IRequestIdRes
             request.PresentationManifest.Id);
         if (error != null) return error;
 
+        if (request.PresentationManifest.HasUnknownPipeline()) return UpsertErrorHelper.UnknownPipeline();
+
         var upsertRequest = new WriteManifestRequest(request.CustomerId,
-            request.PresentationManifest.RemoveInvalidPipelines(), // Necessary, makes downstream handling simpler
+            request.PresentationManifest,
             request.RawRequestBody,
             request.CreateSpace,
             resolvedId.ToLocation());
