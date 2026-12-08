@@ -8,6 +8,7 @@ using API.Settings;
 using Core;
 using Core.Helpers;
 using Core.Settings;
+using IIIF.Serialisation;
 using MediatR;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -55,8 +56,6 @@ public class ReprocessManifestHandler(
     IOptions<ApiSettings> apiOptions,
     ILogger<ReprocessManifestHandler> logger) : IRequestHandler<ReprocessManifest, PresentationResult>
 {
-    private const string PipelineProperty = "pipeline";
-
     public async Task<PresentationResult> Handle(ReprocessManifest request, CancellationToken cancellationToken)
     {
         var (bodyError, pipelineOverride) = ParsePipelineOverride(request.RawRequestBody);
@@ -71,28 +70,22 @@ public class ReprocessManifestHandler(
 
         if (!EtagComparer.IsMatch(dbManifest.Etag, request.Etag)) return UpsertErrorHelper.EtagNonMatching();
 
-        var (payloadError, payload) = await GetPayload(dbManifest, cancellationToken);
+        var (payloadError, presentationManifest) = await GetPayload(dbManifest, cancellationToken);
         if (payloadError != null) return payloadError;
 
-        // Without a "pipeline" override the payload is reprocessed exactly as stored
-        var rawRequestBody = pipelineOverride == null ? payload! : ReplacePipeline(payload!, pipelineOverride);
+        // Without a "pipeline" override the payload is reprocessed with its stored pipeline
+        if (pipelineOverride.HasPipeline) presentationManifest!.Pipeline = pipelineOverride.Pipeline;
 
-        var deserialized = await rawRequestBody.TryDeserializePresentation<PresentationManifest>(logger);
-        if (deserialized.Error) return UpsertErrorHelper.CannotDeserialize(nameof(Manifest));
-        var presentationManifest = deserialized.ConvertedIIIF!;
+        // Location comes from the manifest's current position, as a parent may have been renamed or moved since the
+        // payload was stored
+        presentationManifest!.PublicId = null;
+        presentationManifest.Parent = null;
+        presentationManifest.Slug = null;
 
-        // An explicitly requested pipeline must be one we can run, rather than being silently dropped
-        if (pipelineOverride != null && presentationManifest.HasUnknownPipeline())
-        {
-            return UpsertErrorHelper.UnknownPipeline();
-        }
-
-        // The payload may have been sent to a hierarchical URL and so not contain "parent" or "slug"
         var validator = new PresentationManifestValidator(servicesOptions, apiOptions, isFlatRequest: false);
         var validationError = await UpsertErrorHelper.ValidateAsync(validator, presentationManifest, cancellationToken);
         if (validationError != null) return validationError;
 
-        // Location comes from the manifest's current position rather than the payload
         var fullPath = await ManifestRetrieval.RetrieveFullPathForManifest(dbManifest, dbContext, cancellationToken);
         var (parentPath, slug) = PathParser.SplitParentPathAndSlug(fullPath);
 
@@ -100,8 +93,8 @@ public class ReprocessManifestHandler(
             request.ManifestId,
             request.Etag,
             request.CustomerId,
-            presentationManifest.RemoveInvalidPipelines(),
-            rawRequestBody,
+            presentationManifest,
+            presentationManifest.AsJson(),
             createSpace: false,
             new ResolvedLocation(parentPath, slug));
 
@@ -109,48 +102,51 @@ public class ReprocessManifestHandler(
     }
 
     /// <summary>
-    /// Reads the "pipeline" property from the request body. The returned token is null if the body has no
-    /// "pipeline" property, or a JSON null token if the stored pipeline is to be removed
+    /// Reads the "pipeline" property of the request body
     /// </summary>
-    private (PresentationResult? error, JToken? pipeline) ParsePipelineOverride(string rawRequestBody)
+    private (PresentationResult? error, PipelineOverride pipelineOverride) ParsePipelineOverride(
+        string rawRequestBody)
     {
-        if (string.IsNullOrWhiteSpace(rawRequestBody)) return (null, null);
+        if (string.IsNullOrWhiteSpace(rawRequestBody)) return (null, PipelineOverride.None);
 
         try
         {
-            var body = ParseJson<JToken>(rawRequestBody);
-            if (body is not JObject bodyObject) return (UpsertErrorHelper.CannotDeserialize("request body"), null);
+            if (JToken.Parse(rawRequestBody) is not JObject body)
+            {
+                return (UpsertErrorHelper.CannotDeserialize("request body"), PipelineOverride.None);
+            }
 
-            return (null, bodyObject.TryGetValue(PipelineProperty, out var pipeline) ? pipeline : null);
+            var hasPipeline = body.TryGetPipeline(out var pipeline);
+            return (null, new PipelineOverride(hasPipeline, pipeline));
         }
         catch (JsonException ex)
         {
             logger.LogDebug(ex, "Could not parse reprocess request body");
-            return (UpsertErrorHelper.CannotDeserialize("request body"), null);
+            return (UpsertErrorHelper.CannotDeserialize("request body"), PipelineOverride.None);
         }
     }
 
     /// <summary>
-    /// Gets the payload to reprocess - the stored original payload, or for an items-only manifest with no stored
-    /// original, the stored manifest JSON with the DB-held "tags" and "behavior" restored
+    /// Gets the payload to reprocess - the stored original payload or, for an items-only manifest that has never run
+    /// a pipeline, the saved manifest with the DB-held "tags" and "behavior" restored
     /// </summary>
-    private async Task<(PresentationResult? error, string? payload)> GetPayload(DbManifest dbManifest,
+    private async Task<(PresentationResult? error, PresentationManifest? payload)> GetPayload(DbManifest dbManifest,
         CancellationToken cancellationToken)
     {
-        if (!behaviourOptions.CurrentValue.ShouldHaveStoredOriginal(dbManifest.Created))
-        {
-            return (UpsertErrorHelper.NoStoredPayload(
-                "The manifest was created before original payloads were stored, so cannot be reprocessed. Re-send the full payload with a PUT instead"),
-                null);
-        }
-
         var original = await manifestStorageManager.ReadOriginalPayload(dbManifest, cancellationToken);
         if (original != null) return (null, original);
 
-        // An original is only stored when the saved manifest differs from it, which isn't the case for an
-        // items-only manifest
-        if (!dbManifest.IsItemsOnly())
+        // With no original, the saved manifest is only the payload if nothing was merged into it - no assets or
+        // adjuncts from the DLCS, and no pipeline outputs
+        if (!dbManifest.IsItemsOnly() || !dbManifest.PipelineJobs.IsNullOrEmpty())
         {
+            if (!behaviourOptions.CurrentValue.ShouldHaveStoredOriginal(dbManifest.Created))
+            {
+                return (UpsertErrorHelper.NoStoredPayload(
+                    "The manifest was created before original payloads were stored, so cannot be reprocessed. Re-send the full payload with a PUT instead"),
+                    null);
+            }
+
             logger.LogWarning("Manifest {ManifestId} has DLCS-managed content but no stored original payload",
                 dbManifest.Id);
             return (UpsertErrorHelper.NoStoredPayload(
@@ -158,52 +154,37 @@ public class ReprocessManifestHandler(
                 null);
         }
 
-        var manifestJson = await manifestStorageManager.ReadManifestJson(dbManifest, cancellationToken);
-        if (manifestJson == null)
+        var savedManifest = await manifestStorageManager.ReadSavedManifest(dbManifest, cancellationToken);
+        if (savedManifest == null)
         {
             logger.LogError("Unable to read manifest {ManifestId} from storage for reprocessing", dbManifest.Id);
             return (PresentationResult.Failure("Unable to read manifest from storage",
                 ModifyCollectionType.Unknown, WriteResult.Error), null);
         }
 
-        var payload = ParseJson<JObject>(manifestJson);
-        RestoreDatabaseFields(payload, dbManifest);
-        return (null, payload.ToString(Formatting.None));
+        RestoreDatabaseFields(savedManifest, dbManifest);
+        return (null, savedManifest);
     }
 
     /// <summary>
-    /// Adds, replaces or (for a JSON null) removes the "pipeline" property of the payload
+    /// Adds the "tags" and "behavior" held in the DB to the saved manifest - the saved manifest has no "tags" and its
+    /// "behavior" excludes presentation behaviors, so without these reprocessing would clear them
     /// </summary>
-    private static string ReplacePipeline(string payload, JToken pipeline)
+    private static void RestoreDatabaseFields(PresentationManifest savedManifest, DbManifest dbManifest)
     {
-        var payloadObject = ParseJson<JObject>(payload);
-        if (pipeline.Type == JTokenType.Null)
-        {
-            payloadObject.Remove(PipelineProperty);
-        }
-        else
-        {
-            payloadObject[PipelineProperty] = pipeline;
-        }
-
-        return payloadObject.ToString(Formatting.None);
+        savedManifest.Tags = dbManifest.Tags?.ToList().NullIfEmpty();
+        savedManifest.Behavior = (savedManifest.Behavior ?? []).Union(dbManifest.Behavior).ToList().NullIfEmpty();
     }
 
-    // Date-like strings are left as strings so they're written back exactly as provided
-    private static T ParseJson<T>(string json) where T : JToken =>
-        JsonConvert.DeserializeObject<T>(json, new JsonSerializerSettings { DateParseHandling = DateParseHandling.None })
-        ?? throw new JsonReaderException("JSON was empty");
-
     /// <summary>
-    /// Adds the "tags" and "behavior" held in the DB to the stored manifest JSON - the stored manifest has no "tags"
-    /// and its "behavior" excludes presentation behaviors, so without these reprocessing would clear them
+    /// The "pipeline" of a reprocess request body
     /// </summary>
-    private static void RestoreDatabaseFields(JObject payload, DbManifest dbManifest)
+    /// <param name="HasPipeline">
+    /// Whether the body has a "pipeline" property - if not, the stored pipeline is kept
+    /// </param>
+    /// <param name="Pipeline">The pipelines to replace the stored ones with - null removes the stored pipeline</param>
+    private record PipelineOverride(bool HasPipeline, List<PipelineItem>? Pipeline)
     {
-        if (!dbManifest.Tags.IsNullOrEmpty()) payload["tags"] = new JArray(dbManifest.Tags);
-
-        var storedBehavior = payload["behavior"]?.ToObject<List<string>>() ?? [];
-        var behavior = storedBehavior.Union(dbManifest.Behavior).ToList();
-        if (behavior.Count > 0) payload["behavior"] = new JArray(behavior);
+        public static readonly PipelineOverride None = new(false, null);
     }
 }

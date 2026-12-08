@@ -17,6 +17,7 @@ using Models.API.Manifest;
 using Models.API.Manifest.Pipelines;
 using Models.Database.General;
 using Models.DLCS;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Repository;
 using Services.TextServices;
@@ -111,10 +112,20 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
     }
 
     [Fact]
-    public async Task Reprocess_Conflict_IfManifestCreatedBeforeOriginalPayloadsStored()
+    public async Task Reprocess_Conflict_IfManifestCreatedBeforeOriginalPayloadsStored_AndNotItemsOnly()
     {
-        var dbManifest = (await dbContext.Manifests.AddTestManifest(
-            createdDate: StoresPayloadsSince.AddYears(-1))).Entity;
+        var id = TestIdentifiers.Id();
+        var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id,
+            createdDate: StoresPayloadsSince.AddYears(-1), canvasPaintings:
+            [
+                new DbCanvasPainting
+                {
+                    Id = $"cp_{id}",
+                    CanvasOrder = 0,
+                    AssetId = TestIdentifiers.AssetId(id),
+                    CustomerId = Customer,
+                }
+            ])).Entity;
         await dbContext.SaveChangesAsync();
 
         var response = await Reprocess(dbManifest.Id, dbContext.GetETag(dbManifest));
@@ -123,6 +134,39 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
         var error = await response.ReadAsPresentationResponseAsync<Error>();
         error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/NoStoredPayload");
         error.Detail.Should().Contain("created before original payloads were stored");
+    }
+
+    [Fact]
+    public async Task Reprocess_ItemsOnly_CreatedBeforeOriginalPayloadsStored_RebuildsFromStoredManifest()
+    {
+        var id = TestIdentifiers.Id();
+        var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id,
+            createdDate: StoresPayloadsSince.AddYears(-1))).Entity;
+        await dbContext.SaveChangesAsync();
+        await PutManifestJson(id, new Manifest { Label = new LanguageMap("en", "stored") }.AsJson());
+
+        var response = await Reprocess(id, dbContext.GetETag(dbManifest));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var responseManifest = await response.ReadAsPresentationResponseAsync<PresentationManifest>();
+        responseManifest!.Label.Should().BeEquivalentTo(new LanguageMap("en", "stored"));
+    }
+
+    [Fact]
+    public async Task Reprocess_Conflict_IfNoStoredOriginal_AndManifestHasRunPipeline()
+    {
+        // Arrange - a pipeline's outputs are merged into the saved manifest, so it can't be used as the payload
+        var id = TestIdentifiers.Id();
+        var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id)
+            .WithTestPipelineJob(PipelineJobStatus.Completed, finished: DateTime.UtcNow)).Entity;
+        await dbContext.SaveChangesAsync();
+        await PutManifestJson(id, new Manifest { Label = new LanguageMap("en", "stored") }.AsJson());
+
+        var response = await Reprocess(id, dbContext.GetETag(dbManifest));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var error = await response.ReadAsPresentationResponseAsync<Error>();
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/NoStoredPayload");
     }
 
     [Fact]
@@ -184,6 +228,60 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
         var responseManifest = await response.ReadAsPresentationResponseAsync<PresentationManifest>();
         responseManifest!.Label.Should().BeEquivalentTo(new LanguageMap("en", "original"));
         responseManifest.Slug.Should().Be(dbManifest.Hierarchy!.Single().Slug);
+    }
+
+    [Fact]
+    public async Task Reprocess_UsesCurrentLocation_IfStoredOriginalHasOutdatedPublicId()
+    {
+        // Arrange - the original was sent when the manifest was under a parent that has since been renamed
+        var id = TestIdentifiers.Id();
+        var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id)).Entity;
+        await dbContext.SaveChangesAsync();
+        var slug = dbManifest.Hierarchy!.Single().Slug;
+
+        var original = dbManifest.ToPresentationManifest(label: new LanguageMap("en", "original"));
+        original.PublicId = $"http://localhost/{Customer}/renamed-parent/{slug}";
+        await PutManifestJson(id, new Manifest { Label = new LanguageMap("en", "stored") }.AsJson());
+        await PutManifestJson($"{id}/original", original.AsJson());
+
+        // Act
+        var response = await Reprocess(id, dbContext.GetETag(dbManifest));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var responseManifest = await response.ReadAsPresentationResponseAsync<PresentationManifest>();
+        responseManifest!.Slug.Should().Be(slug);
+        responseManifest.PublicId.Should().Be($"http://localhost/{Customer}/{slug}");
+    }
+
+    [Fact]
+    public async Task Reprocess_KeepsPropertiesNotInModel()
+    {
+        // Arrange - stored original has a pipeline, so it's stored again (in staging) on reprocess
+        var id = TestIdentifiers.Id();
+        var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id)).Entity;
+        await dbContext.SaveChangesAsync();
+
+        var original = JObject.Parse(dbManifest.ToPresentationManifest(label: new LanguageMap("en", "original"))
+            .AsJson());
+        original["navDate"] = "2020-01-01T00:00:00.000+01:00";
+        original["extension"] = JObject.Parse("""{ "value": 1, "when": "2021-05-05T10:00:00Z" }""");
+        original["pipeline"] = JArray.Parse("""[ { "name": "text", "config": { "action": "Index" } } ]""");
+        await PutManifestJson(id, new Manifest { Label = new LanguageMap("en", "stored") }.AsJson());
+        await PutManifestJson($"{id}/original", original.ToString());
+
+        // Act
+        var response = await Reprocess(id, dbContext.GetETag(dbManifest));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        // Dates are read as strings, so the assertions see them exactly as stored
+        var stagedOriginal = JsonConvert.DeserializeObject<JObject>(
+            await ReadS3($"staging/{Customer}/manifests/{id}/original"),
+            new JsonSerializerSettings { DateParseHandling = DateParseHandling.None })!;
+        stagedOriginal["navDate"]!.Value<string>().Should().Be("2020-01-01T00:00:00.000+01:00");
+        stagedOriginal["extension"]!["value"]!.Value<int>().Should().Be(1);
+        stagedOriginal["extension"]!["when"]!.Value<string>().Should().Be("2021-05-05T10:00:00Z");
     }
 
     [Fact]
@@ -307,6 +405,7 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
 
         var stagedOriginal = JObject.Parse(await ReadS3($"staging/{Customer}/manifests/{id}/original"));
         stagedOriginal["pipeline"]![0]!["name"]!.Value<string>().Should().Be("text");
+        stagedOriginal["pipeline"]![0]!["created"].Should().BeNull("a requested pipeline has no job yet");
         stagedOriginal["tags"]!.ToObject<List<string>>().Should().Equal("tagged");
 
         var dbManifest = await dbContext.Manifests.Include(m => m.PipelineJobs).AsNoTracking()
@@ -377,7 +476,26 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var error = await response.ReadAsPresentationResponseAsync<Error>();
-        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/UnknownPipeline");
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/ValidationFailed");
+    }
+
+    [Fact]
+    public async Task Reprocess_BadRequest_IfStoredOriginalHasUnknownPipeline()
+    {
+        var id = TestIdentifiers.Id();
+        var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id)).Entity;
+        await dbContext.SaveChangesAsync();
+
+        var original = dbManifest.ToPresentationManifest(label: new LanguageMap("en", "original"));
+        original.Pipeline = [new PipelineItem { Name = "flurb", Config = new PipelineConfig { Action = "Index" } }];
+        await PutManifestJson(id, new Manifest { Label = new LanguageMap("en", "stored") }.AsJson());
+        await PutManifestJson($"{id}/original", original.AsJson());
+
+        var response = await Reprocess(id, dbContext.GetETag(dbManifest));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var error = await response.ReadAsPresentationResponseAsync<Error>();
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/ValidationFailed");
     }
 
     [Fact]

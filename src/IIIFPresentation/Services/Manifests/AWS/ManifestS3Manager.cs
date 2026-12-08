@@ -4,6 +4,7 @@ using Core.Streams;
 using IIIF.Presentation.V3;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Models.API.Manifest;
 using Repository.Paths;
 
 namespace Services.Manifests.AWS;
@@ -32,13 +33,13 @@ public class ManifestS3Manager(
         return new StagedManifest(manifest, stagedOriginal);
     }
 
-    public Task<string?> ReadOriginalPayload(Models.Database.Collections.Manifest dbManifest,
+    public Task<PresentationManifest?> ReadOriginalPayload(Models.Database.Collections.Manifest dbManifest,
         CancellationToken cancellationToken)
-        => ReadString(dbManifest, BucketLocationType.Original, cancellationToken);
+        => iiifS3.ReadIIIFFromS3<PresentationManifest>(dbManifest, BucketLocationType.Original, cancellationToken);
 
-    public Task<string?> ReadManifestJson(Models.Database.Collections.Manifest dbManifest,
+    public Task<PresentationManifest?> ReadSavedManifest(Models.Database.Collections.Manifest dbManifest,
         CancellationToken cancellationToken)
-        => ReadString(dbManifest, BucketLocationType.Default, cancellationToken);
+        => iiifS3.ReadIIIFFromS3<PresentationManifest>(dbManifest, BucketLocationType.Default, cancellationToken);
 
     private async Task<string?> ReadString(Models.Database.Collections.Manifest dbManifest,
         BucketLocationType locationType, CancellationToken cancellationToken)
@@ -96,15 +97,16 @@ public interface IManifestStorageManager
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Reads the original payload stored alongside the manifest in the final location, or null if none is stored.
+    /// Reads the original payload stored alongside the manifest in the final location, or null if none is stored
+    /// or it can't be read.
     /// </summary>
-    public Task<string?> ReadOriginalPayload(Models.Database.Collections.Manifest dbManifest,
+    public Task<PresentationManifest?> ReadOriginalPayload(Models.Database.Collections.Manifest dbManifest,
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Reads the manifest JSON saved to the final location, or null if not found.
+    /// Reads the manifest saved to the final location, or null if not found or it can't be read.
     /// </summary>
-    public Task<string?> ReadManifestJson(Models.Database.Collections.Manifest dbManifest,
+    public Task<PresentationManifest?> ReadSavedManifest(Models.Database.Collections.Manifest dbManifest,
         CancellationToken cancellationToken);
 
     /// <summary>

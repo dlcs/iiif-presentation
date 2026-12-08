@@ -649,7 +649,7 @@ public class ModifyManifestUpdateTests : IClassFixture<PresentationAppFactory<Pr
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         var error = await response.ReadAsPresentationResponseAsync<Error>();
-        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/UnknownPipeline");
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/ValidationFailed");
     }
 
     [Theory]
@@ -674,7 +674,7 @@ public class ModifyManifestUpdateTests : IClassFixture<PresentationAppFactory<Pr
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         var error = await response.ReadAsPresentationResponseAsync<Error>();
-        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/UnknownPipeline");
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/ValidationFailed");
 
         dbContext.Hierarchy.Any(h => h.Slug == slug).Should().BeFalse("nothing is created for a rejected request");
     }

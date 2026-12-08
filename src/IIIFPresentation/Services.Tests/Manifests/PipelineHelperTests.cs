@@ -3,6 +3,7 @@ using IIIF.Serialisation;
 using Models.API.Manifest;
 using Models.API.Manifest.Pipelines;
 using Models.Database.General;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace Services.Tests.Manifests;
@@ -36,172 +37,79 @@ public class PipelineHelperTests
         manifest.HasPipelineJob().Should().BeTrue();
     }
 
-    [Fact]
-    public void HasUnknownPipeline_ReturnsFalse_WhenPipelineIsNull()
+    [Theory]
+    [InlineData("text", "Index")]
+    [InlineData("TEXT", "Index")] // name is case-insensitive
+    [InlineData("Text", "index")] // action is case-insensitive
+    [InlineData("text", "INDEX")]
+    public void IsKnownPipeline_True_ForKnownNameAndAction(string name, string action)
     {
-        var manifest = new PresentationManifest { Pipeline = null };
+        var pipelineItem = new PipelineItem { Name = name, Config = new TextPipelineConfig { Action = action } };
 
-        manifest.HasUnknownPipeline().Should().BeFalse();
-    }
-
-    [Fact]
-    public void HasUnknownPipeline_ReturnsFalse_WhenAllPipelinesKnown()
-    {
-        var manifest = new PresentationManifest
-        {
-            Pipeline = [new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = "Index" } }]
-        };
-
-        manifest.HasUnknownPipeline().Should().BeFalse();
+        pipelineItem.IsKnownPipeline().Should().BeTrue();
     }
 
     [Theory]
-    [InlineData("flurb", "Index")] // unknown pipeline name
-    [InlineData("text", "Process")] // known pipeline name, but unknown action
-    public void HasUnknownPipeline_ReturnsTrue_WhenAnyPipelineUnknown(string name, string action)
+    [InlineData("thumbs", "Index")] // unknown pipeline name
+    [InlineData(null, "Index")] // no pipeline name
+    [InlineData("text", "Delete")] // known pipeline name, but unknown action
+    [InlineData("text", null)] // no action
+    public void IsKnownPipeline_False_ForUnknownNameOrAction(string? name, string? action)
     {
-        var manifest = new PresentationManifest
-        {
-            Pipeline =
-            [
-                new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = "Index" } },
-                new PipelineItem { Name = name, Config = new PipelineConfig { Action = action } }
-            ]
-        };
+        var pipelineItem = new PipelineItem { Name = name, Config = new PipelineConfig { Action = action } };
 
-        manifest.HasUnknownPipeline().Should().BeTrue();
+        pipelineItem.IsKnownPipeline().Should().BeFalse();
     }
 
     [Fact]
-    public void RemoveInvalidPipelines_DoesNothing_WhenPipelineIsNull()
+    public void IsKnownPipeline_False_WhenConfigNull()
     {
-        var manifest = new PresentationManifest { Pipeline = null };
+        var pipelineItem = new PipelineItem { Name = "text", Config = null };
 
-        manifest.RemoveInvalidPipelines();
-
-        manifest.Pipeline.Should().BeNull();
+        pipelineItem.IsKnownPipeline().Should().BeFalse();
     }
 
     [Fact]
-    public void RemoveInvalidPipelines_LeavesEmpty_WhenPipelineIsEmpty()
+    public void TryGetPipeline_False_WhenNoPipelineProperty()
     {
-        var manifest = new PresentationManifest { Pipeline = [] };
+        var json = JObject.Parse("""{ "label": { "en": [ "ignored" ] } }""");
 
-        manifest.RemoveInvalidPipelines();
-
-        manifest.Pipeline.Should().BeEmpty();
+        json.TryGetPipeline(out var pipeline).Should().BeFalse();
+        pipeline.Should().BeNull();
     }
 
     [Fact]
-    public void RemoveInvalidPipelines_KeepsValidTextPipeline()
+    public void TryGetPipeline_True_WithNullPipeline_WhenPipelineNull()
     {
-        var manifest = new PresentationManifest
-        {
-            Pipeline = [new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = "Index" } }]
-        };
+        var json = JObject.Parse("""{ "pipeline": null }""");
 
-        manifest.RemoveInvalidPipelines();
-
-        manifest.Pipeline.Should().ContainSingle()
-            .Which.Name.Should().Be("text");
+        json.TryGetPipeline(out var pipeline).Should().BeTrue();
+        pipeline.Should().BeNull();
     }
 
     [Theory]
-    [InlineData("TEXT")]
-    [InlineData("Text")]
-    public void RemoveInvalidPipelines_KeepsTextPipeline_RegardlessOfNameCasing(string name)
+    [InlineData("pipeline")]
+    [InlineData("Pipeline")]
+    public void TryGetPipeline_True_WithPipelines_WhenPipelineProvided(string propertyName)
     {
-        var manifest = new PresentationManifest
-        {
-            Pipeline = [new PipelineItem { Name = name, Config = new PipelineConfig { Action = "Index" } }]
-        };
+        var json = JObject.Parse(
+            $$"""{ "{{propertyName}}": [ { "name": "text", "config": { "action": "Index", "output": [ "Search" ] } } ] }""");
 
-        manifest.RemoveInvalidPipelines();
-
-        manifest.Pipeline.Should().ContainSingle();
-    }
-
-    [Theory]
-    [InlineData("index")]
-    [InlineData("INDEX")]
-    public void RemoveInvalidPipelines_KeepsTextPipeline_RegardlessOfActionCasing(string action)
-    {
-        var manifest = new PresentationManifest
-        {
-            Pipeline = [new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = action } }]
-        };
-
-        manifest.RemoveInvalidPipelines();
-
-        manifest.Pipeline.Should().ContainSingle();
+        json.TryGetPipeline(out var pipeline).Should().BeTrue();
+        var pipelineItem = pipeline.Should().ContainSingle().Subject;
+        pipelineItem.Name.Should().Be("text");
+        pipelineItem.Config.Should().BeOfType<TextPipelineConfig>()
+            .Which.Output.Should().Equal("Search");
     }
 
     [Fact]
-    public void RemoveInvalidPipelines_RemovesPipeline_WithUnknownName()
+    public void TryGetPipeline_Throws_WhenPipelineNotAList()
     {
-        var manifest = new PresentationManifest
-        {
-            Pipeline = [new PipelineItem { Name = "thumbs", Config = new PipelineConfig { Action = "Index" } }]
-        };
+        var json = JObject.Parse("""{ "pipeline": "text" }""");
 
-        manifest.RemoveInvalidPipelines();
+        var action = () => json.TryGetPipeline(out _);
 
-        manifest.Pipeline.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void RemoveInvalidPipelines_RemovesTextPipeline_WithInvalidAction()
-    {
-        var manifest = new PresentationManifest
-        {
-            Pipeline = [new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = "Delete" } }]
-        };
-
-        manifest.RemoveInvalidPipelines();
-
-        manifest.Pipeline.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void RemoveInvalidPipelines_RemovesTextPipeline_WithNullConfig()
-    {
-        var manifest = new PresentationManifest
-        {
-            Pipeline = [new PipelineItem { Name = "text", Config = null }]
-        };
-
-        manifest.RemoveInvalidPipelines();
-
-        manifest.Pipeline.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void RemoveInvalidPipelines_RemovesAllInvalid_KeepingOnlyValid()
-    {
-        var validItem = new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = "Index" } };
-        var manifest = new PresentationManifest
-        {
-            Pipeline =
-            [
-                new PipelineItem { Name = "thumbs", Config = new PipelineConfig { Action = "Index" } },
-                validItem,
-                new PipelineItem { Name = "text", Config = new TextPipelineConfig { Action = "Delete" } },
-                new PipelineItem { Name = "text", Config = null }
-            ]
-        };
-
-        manifest.RemoveInvalidPipelines();
-
-        manifest.Pipeline.Should().ContainSingle()
-            .Which.Should().BeSameAs(validItem);
-    }
-
-    [Fact]
-    public void RemoveInvalidPipelines_ReturnsSameManifest_ForFluentChaining()
-    {
-        var manifest = new PresentationManifest { Pipeline = [] };
-
-        manifest.RemoveInvalidPipelines().Should().BeSameAs(manifest);
+        action.Should().Throw<JsonException>();
     }
 
     [Theory]

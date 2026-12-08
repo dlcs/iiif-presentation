@@ -1,10 +1,8 @@
-using API.Features.Common.Helpers;
 using API.Helpers;
 using API.Infrastructure.Requests;
 using MediatR;
 using Microsoft.Extensions.Primitives;
 using Models.API.Manifest;
-using Models.API.Manifest.Pipelines;
 
 namespace API.Features.Manifest.Requests;
 
@@ -35,8 +33,6 @@ public class UpsertManifestHandler(IManifestWrite manifestService, IRequestIdRes
         var (error, resolvedId) = requestIdResolver.ResolveAndValidate(request.CustomerId,
             request.PresentationManifest.Id, request.ManifestId);
         if (error != null) return error;
-
-        if (request.PresentationManifest.HasUnknownPipeline()) return UpsertErrorHelper.UnknownPipeline();
 
         var upsertRequest = new UpsertManifestRequest(
             request.ManifestId,

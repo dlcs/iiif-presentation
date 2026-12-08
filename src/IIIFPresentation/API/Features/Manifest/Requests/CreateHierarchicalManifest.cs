@@ -1,4 +1,3 @@
-using API.Features.Common.Helpers;
 using API.Features.Manifest.Helpers;
 using API.Features.Manifest.Validators;
 using API.Helpers;
@@ -6,7 +5,6 @@ using API.Infrastructure.Requests;
 using API.Settings;
 using MediatR;
 using Microsoft.Extensions.Options;
-using Models.API.Manifest.Pipelines;
 using Services.Manifests.Settings;
 
 namespace API.Features.Manifest.Requests;
@@ -47,9 +45,7 @@ public class CreateHierarchicalManifestHandler(
             new PresentationManifestValidator(servicesOptions, apiOptions, isFlatRequest: false), cancellationToken);
         if (error != null) return error;
 
-        if (context!.Presentation.HasUnknownPipeline()) return UpsertErrorHelper.UnknownPipeline();
-
-        var writeRequest = new WriteManifestRequest(request.CustomerId, context.Presentation,
+        var writeRequest = new WriteManifestRequest(request.CustomerId, context!.Presentation,
             request.RawRequestBody, request.CreateSpace,
             new ResolvedLocation(context.ParentPath, context.Slug, context.ClientProvidedId));
 
