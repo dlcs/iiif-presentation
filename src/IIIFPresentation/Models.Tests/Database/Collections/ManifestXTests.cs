@@ -8,7 +8,7 @@ namespace Models.Tests.Database.Collections;
 public class ManifestXTests
 {
     [Fact]
-    public void IsItemsOnly_True_IfNoCanvasPaintingsOrBatches()
+    public void IsItemsOnly_True_IfNoCanvasPaintings()
         => CreateManifest().IsItemsOnly().Should().BeTrue();
 
     [Fact]
@@ -21,11 +21,14 @@ public class ManifestXTests
         manifest.IsItemsOnly().Should().BeTrue();
     }
 
-    [Fact]
-    public void IsItemsOnly_True_IfOnlyAssetBatches()
+    [Theory]
+    [InlineData(DeliverableType.Asset)]
+    [InlineData(DeliverableType.Adjunct)]
+    public void IsItemsOnly_True_RegardlessOfBatches(DeliverableType deliverableType)
     {
+        // Batches are kept after the assets or adjuncts they ingested are removed from the manifest
         var manifest = CreateManifest(ItemsCanvasPainting(new AssetId(1, 2, "managed")));
-        manifest.Batches = [new Batch { Id = 1, ManifestId = "manifest", DeliverableType = DeliverableType.Asset }];
+        manifest.Batches = [new Batch { Id = 1, ManifestId = "manifest", DeliverableType = deliverableType }];
 
         manifest.IsItemsOnly().Should().BeTrue();
     }
@@ -36,15 +39,6 @@ public class ManifestXTests
         var manifest = CreateManifest(
             ItemsCanvasPainting(),
             new CanvasPainting { Id = "painted", AssetId = new AssetId(1, 2, "painted") });
-
-        manifest.IsItemsOnly().Should().BeFalse();
-    }
-
-    [Fact]
-    public void IsItemsOnly_False_IfAdjunctBatch()
-    {
-        var manifest = CreateManifest(ItemsCanvasPainting());
-        manifest.Batches = [new Batch { Id = 1, ManifestId = "manifest", DeliverableType = DeliverableType.Adjunct }];
 
         manifest.IsItemsOnly().Should().BeFalse();
     }

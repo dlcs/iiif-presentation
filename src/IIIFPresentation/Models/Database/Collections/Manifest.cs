@@ -97,13 +97,11 @@ public static class ManifestX
 
     /// <summary>
     /// Whether the manifest is "items" only - every canvas painting came from "items" rather than
-    /// "paintedResources", and there are no adjunct batches. Canvas paintings from "items" may still reference
-    /// managed assets.
+    /// "paintedResources". Canvas paintings from "items" may still reference managed assets.
     /// </summary>
     /// <note>
-    /// Requires <see cref="Manifest.CanvasPaintings"/> and <see cref="Manifest.Batches"/> to be loaded.
+    /// Requires <see cref="Manifest.CanvasPaintings"/> to be loaded.
     /// </note>
     public static bool IsItemsOnly(this Manifest manifest)
-        => manifest.CanvasPaintings?.All(cp => cp.CanvasOriginalId != null) != false &&
-           manifest.Batches?.Any(b => b.DeliverableType == DeliverableType.Adjunct) != true;
+        => manifest.CanvasPaintings?.All(cp => cp.CanvasOriginalId != null) != false;
 }

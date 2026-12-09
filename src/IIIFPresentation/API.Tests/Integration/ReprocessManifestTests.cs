@@ -37,6 +37,7 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
     private readonly PresentationContext dbContext;
     private readonly IAmazonS3 amazonS3;
     private static readonly IDlcsApiClient DLCSApiClient = A.Fake<IDlcsApiClient>();
+    private static readonly IDlcsOrchestratorClient DLCSOrchestratorClient = A.Fake<IDlcsOrchestratorClient>();
     private static readonly ITextBuilderClient TextServicesClient = A.Fake<ITextBuilderClient>();
     private const int Customer = 1;
 
@@ -54,7 +55,8 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
             appFactory => appFactory
                 .WithLocalStack(storageFixture.LocalStackFixture)
                 .WithConfigValue("StoresPayloadsSince", StoresPayloadsSince.ToString("O")),
-            services => services.AddSingleton(DLCSApiClient).AddSingleton(TextServicesClient));
+            services => services.AddSingleton(DLCSApiClient).AddSingleton(DLCSOrchestratorClient)
+                .AddSingleton(TextServicesClient));
 
         storageFixture.DbFixture.CleanUp();
     }
@@ -153,9 +155,9 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
     }
 
     [Fact]
-    public async Task Reprocess_Conflict_IfNoStoredOriginal_AndManifestHasRunPipeline()
+    public async Task Reprocess_ItemsOnly_NoStoredOriginal_WithPreviousPipelineJob_RebuildsFromStoredManifest()
     {
-        // Arrange - a pipeline's outputs are merged into the saved manifest, so it can't be used as the payload
+        // Arrange - pipeline jobs are kept after the pipeline is removed from the manifest
         var id = TestIdentifiers.Id();
         var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id)
             .WithTestPipelineJob(PipelineJobStatus.Completed, finished: DateTime.UtcNow)).Entity;
@@ -164,9 +166,9 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
 
         var response = await Reprocess(id, dbContext.GetETag(dbManifest));
 
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        var error = await response.ReadAsPresentationResponseAsync<Error>();
-        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/NoStoredPayload");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var responseManifest = await response.ReadAsPresentationResponseAsync<PresentationManifest>();
+        responseManifest!.Label.Should().BeEquivalentTo(new LanguageMap("en", "stored"));
     }
 
     [Fact]
@@ -195,8 +197,9 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
     }
 
     [Fact]
-    public async Task Reprocess_Conflict_IfNoStoredOriginal_AndManifestHasAdjunctBatch()
+    public async Task Reprocess_ItemsOnly_NoStoredOriginal_WithPreviousAdjunctBatch_RebuildsFromStoredManifest()
     {
+        // Arrange - adjunct batches are kept after the adjuncts are removed from the manifest
         var id = TestIdentifiers.Id();
         var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id)).Entity;
         await dbContext.Batches.AddTestBatch(TestIdentifiers.BatchId(), dbManifest, DeliverableType.Adjunct,
@@ -206,9 +209,9 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
 
         var response = await Reprocess(id, dbContext.GetETag(dbManifest));
 
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        var error = await response.ReadAsPresentationResponseAsync<Error>();
-        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/NoStoredPayload");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var responseManifest = await response.ReadAsPresentationResponseAsync<PresentationManifest>();
+        responseManifest!.Label.Should().BeEquivalentTo(new LanguageMap("en", "stored"));
     }
 
     [Fact]
@@ -480,18 +483,10 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
     }
 
     [Fact]
-    public async Task Reprocess_BadRequest_IfStoredOriginalHasUnknownPipeline()
+    public async Task Reprocess_BadRequest_IfPipelineUnknown_BeforeManifestIsLookedUp()
     {
-        var id = TestIdentifiers.Id();
-        var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id)).Entity;
-        await dbContext.SaveChangesAsync();
-
-        var original = dbManifest.ToPresentationManifest(label: new LanguageMap("en", "original"));
-        original.Pipeline = [new PipelineItem { Name = "flurb", Config = new PipelineConfig { Action = "Index" } }];
-        await PutManifestJson(id, new Manifest { Label = new LanguageMap("en", "stored") }.AsJson());
-        await PutManifestJson($"{id}/original", original.AsJson());
-
-        var response = await Reprocess(id, dbContext.GetETag(dbManifest));
+        var response = await Reprocess("does-not-exist", Guid.NewGuid(),
+            """{ "pipeline": [ { "name": "flurb", "config": { "action": "Index" } } ] }""");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var error = await response.ReadAsPresentationResponseAsync<Error>();

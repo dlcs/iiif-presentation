@@ -61,6 +61,11 @@ public class ReprocessManifestHandler(
         var (bodyError, pipelineOverride) = ParsePipelineOverride(request.RawRequestBody);
         if (bodyError != null) return bodyError;
 
+        var validator = new PresentationManifestValidator(servicesOptions, apiOptions, isFlatRequest: false);
+        var pipelineError = await UpsertErrorHelper.ValidateAsync(validator,
+            new PresentationManifest { Pipeline = pipelineOverride.Pipeline }, cancellationToken);
+        if (pipelineError != null) return pipelineError;
+
         var dbManifest = await dbContext.RetrieveManifestAsync(request.ManifestId, withCanvasPaintings: true,
             withBatches: true, withPipelineJobs: true, cancellationToken: cancellationToken);
         if (dbManifest == null) return UpsertErrorHelper.ManifestNotFound();
@@ -81,10 +86,6 @@ public class ReprocessManifestHandler(
         presentationManifest!.PublicId = null;
         presentationManifest.Parent = null;
         presentationManifest.Slug = null;
-
-        var validator = new PresentationManifestValidator(servicesOptions, apiOptions, isFlatRequest: false);
-        var validationError = await UpsertErrorHelper.ValidateAsync(validator, presentationManifest, cancellationToken);
-        if (validationError != null) return validationError;
 
         var fullPath = await ManifestRetrieval.RetrieveFullPathForManifest(dbManifest, dbContext, cancellationToken);
         var (parentPath, slug) = PathParser.SplitParentPathAndSlug(fullPath);
@@ -127,8 +128,8 @@ public class ReprocessManifestHandler(
     }
 
     /// <summary>
-    /// Gets the payload to reprocess - the stored original payload or, for an items-only manifest that has never run
-    /// a pipeline, the saved manifest with the DB-held "tags" and "behavior" restored
+    /// Gets the payload to reprocess - the stored original payload or, for an items-only manifest, the saved manifest
+    /// with the DB-held "tags" and "behavior" restored
     /// </summary>
     private async Task<(PresentationResult? error, PresentationManifest? payload)> GetPayload(DbManifest dbManifest,
         CancellationToken cancellationToken)
@@ -136,9 +137,8 @@ public class ReprocessManifestHandler(
         var original = await manifestStorageManager.ReadOriginalPayload(dbManifest, cancellationToken);
         if (original != null) return (null, original);
 
-        // With no original, the saved manifest is only the payload if nothing was merged into it - no assets or
-        // adjuncts from the DLCS, and no pipeline outputs
-        if (!dbManifest.IsItemsOnly() || !dbManifest.PipelineJobs.IsNullOrEmpty())
+        // With no original, the saved manifest can only be used as the payload if every canvas came from "items"
+        if (!dbManifest.IsItemsOnly())
         {
             if (!behaviourOptions.CurrentValue.ShouldHaveStoredOriginal(dbManifest.Created))
             {
