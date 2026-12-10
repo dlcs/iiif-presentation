@@ -33,6 +33,10 @@ public class PresentationManifestValidator : AbstractValidator<PresentationManif
             .WithMessage("The id in 'items' contains duplicates, which is not allowed");
 
         RuleForEach(m => m.Pipeline)
+            .Must(p => p.IsKnownPipeline())
+            .WithMessage("'pipeline' contains an unknown pipeline name or an action that pipeline does not support");
+
+        RuleForEach(m => m.Pipeline)
             .Where(p => p.IsTextPipeline() && p.Config != null)
             .ChildRules(p =>
             {

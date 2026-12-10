@@ -100,19 +100,9 @@ public static class PipelineHelper
         config == null ? null : JsonConvert.SerializeObject(config, ConfigSerializerSettings);
 
     /// <summary>
-    /// Remove any invalid pipelines from the manifest. This will only leave known, recognised pipelines. This makes
-    /// general handling of Manifest simple as we can assume that all pipelines are known.
+    /// Whether the pipeline is recognised - its name is a known pipeline and its action is one that pipeline supports
     /// </summary>
-    /// <param name="manifest"></param>
-    /// <returns>The same manifest, to allow fluent chaining.</returns>
-    public static PresentationManifest RemoveInvalidPipelines(this PresentationManifest manifest)
-    {
-        manifest.Pipeline?.RemoveAll(pipelineItem => !IsKnownPipeline(pipelineItem));
-        return manifest;
-    }
-
-    // A pipeline is recognised if it's in Pipelines and its action is one that pipeline supports
-    private static bool IsKnownPipeline(PipelineItem pipelineItem) =>
+    public static bool IsKnownPipeline(this PipelineItem pipelineItem) =>
         pipelineItem.Name != null &&
         PipelinesByName.TryGetValue(pipelineItem.Name, out var pipeline) &&
         pipeline.Actions.Contains(pipelineItem.Config?.Action, StringComparer.OrdinalIgnoreCase);
@@ -125,6 +115,25 @@ public static class PipelineHelper
 
     public static bool HasPipelineJob(this PresentationManifest manifest) =>
         manifest.Pipeline?.Count > 0;
+
+    /// <summary>
+    /// Reads the "pipeline" property (case-insensitive) of a JSON object
+    /// </summary>
+    /// <param name="json">The JSON object to read</param>
+    /// <param name="pipeline">The pipelines read, or null if the property is null or missing</param>
+    /// <returns>Whether the object has a "pipeline" property, including one that is null</returns>
+    /// <exception cref="JsonException">The "pipeline" property can't be read as a list of pipelines</exception>
+    public static bool TryGetPipeline(this JObject json, out List<PipelineItem>? pipeline)
+    {
+        if (!json.TryGetValue("pipeline", StringComparison.OrdinalIgnoreCase, out var token))
+        {
+            pipeline = null;
+            return false;
+        }
+
+        pipeline = token.ToObject<List<PipelineItem>?>();
+        return true;
+    }
 
     public static PipelineItem ToPipelineItem(this PipelineJob job)
     {

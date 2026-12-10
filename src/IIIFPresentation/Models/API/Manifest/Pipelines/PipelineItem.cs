@@ -13,6 +13,7 @@ public class PipelineItem
     public string? Status { get; set; }
     public string? Error { get; set; }
     public string? Warning { get; set; }
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public DateTime Created { get; set; }
     public DateTime? Finished { get; set; }
 }

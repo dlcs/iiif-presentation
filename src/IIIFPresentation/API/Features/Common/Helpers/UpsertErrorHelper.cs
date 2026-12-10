@@ -174,6 +174,13 @@ public static class UpsertErrorHelper
             "The manifest is currently being ingested and cannot be modified",
             ModifyCollectionType.ManifestCurrentlyIngesting, WriteResult.Conflict);
 
+    public static PresentationResult ManifestNotFound()
+        => PresentationResult.Failure("The manifest could not be found", ModifyCollectionType.Unknown,
+            WriteResult.NotFound);
+
+    public static PresentationResult NoStoredPayload(string reason)
+        => PresentationResult.Failure(reason, ModifyCollectionType.NoStoredPayload, WriteResult.Conflict);
+
     public static PresentationResult AssetsDataDoesNotMatch(string assetId, string diff)
         => PresentationResult.Failure(
             $"Asset {assetId} is specified multiple times, but has conflicting data - diff: {diff}",

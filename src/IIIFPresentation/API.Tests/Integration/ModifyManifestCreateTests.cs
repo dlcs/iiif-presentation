@@ -2177,7 +2177,7 @@ public class ModifyManifestCreateTests : IClassFixture<PresentationAppFactory<Pr
     [Theory]
     [InlineData("flurb", "Index")] // unknown pipeline name
     [InlineData("text", "Process")] // known pipeline name, but unknown action
-    public async Task CreateManifest_ReturnsCreated_WhenManifestHasPipeline_ButUnknownValues(string name, string action)
+    public async Task CreateManifest_BadRequest_IfPipelineUnknown(string name, string action)
     {
         // Arrange
         var manifest = new PresentationManifest
@@ -2193,7 +2193,37 @@ public class ModifyManifestCreateTests : IClassFixture<PresentationAppFactory<Pr
         var response = await httpClient.AsCustomer().SendAsync(requestMessage);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var error = await response.ReadAsPresentationResponseAsync<Error>();
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/ValidationFailed");
+    }
+
+    [Theory]
+    [InlineData("flurb", "Index")] // unknown pipeline name
+    [InlineData("text", "Process")] // known pipeline name, but unknown action
+    public async Task CreateManifest_ViaHierarchicalPost_BadRequest_IfPipelineUnknown(string name, string action)
+    {
+        // Arrange
+        var slug = TestIdentifiers.IdWithSuffix(suffix: $"{name}{action}");
+        var manifest = new PresentationManifest
+        {
+            Slug = slug,
+            Pipeline = [new PipelineItem { Name = name, Config = new PipelineConfig { Action = action } }]
+        };
+        var requestMessage =
+            HttpRequestMessageBuilder.GetPrivateRequest(HttpMethod.Post, $"{Customer}", manifest.AsJson());
+
+        // Act
+        var response = await httpClient.AsCustomer().SendAsync(requestMessage);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var error = await response.ReadAsPresentationResponseAsync<Error>();
+        error!.ErrorTypeUri.Should().Be("http://localhost/errors/ModifyCollectionType/ValidationFailed");
+
+        dbContext.Hierarchy.Any(h => h.Slug == slug).Should().BeFalse("nothing is created for a rejected request");
     }
 
     [Fact]

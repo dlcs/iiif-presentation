@@ -3,7 +3,6 @@ using API.Infrastructure.Requests;
 using MediatR;
 using Microsoft.Extensions.Primitives;
 using Models.API.Manifest;
-using Models.API.Manifest.Pipelines;
 
 namespace API.Features.Manifest.Requests;
 
@@ -39,7 +38,7 @@ public class UpsertManifestHandler(IManifestWrite manifestService, IRequestIdRes
             request.ManifestId,
             request.Etag,
             request.CustomerId,
-            request.PresentationManifest.RemoveInvalidPipelines(), // Necessary, makes downstream handling simpler
+            request.PresentationManifest,
             request.RawRequestBody,
             request.CreateSpace,
             resolvedId.ToLocation());

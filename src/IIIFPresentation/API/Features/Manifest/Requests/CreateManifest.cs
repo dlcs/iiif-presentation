@@ -2,7 +2,6 @@ using API.Helpers;
 using API.Infrastructure.Requests;
 using MediatR;
 using Models.API.Manifest;
-using Models.API.Manifest.Pipelines;
 
 namespace API.Features.Manifest.Requests;
 
@@ -32,7 +31,7 @@ public class CreateManifestHandler(IManifestWrite manifestService, IRequestIdRes
         if (error != null) return error;
 
         var upsertRequest = new WriteManifestRequest(request.CustomerId,
-            request.PresentationManifest.RemoveInvalidPipelines(), // Necessary, makes downstream handling simpler
+            request.PresentationManifest,
             request.RawRequestBody,
             request.CreateSpace,
             resolvedId.ToLocation());

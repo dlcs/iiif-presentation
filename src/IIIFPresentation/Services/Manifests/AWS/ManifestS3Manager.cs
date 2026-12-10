@@ -4,6 +4,7 @@ using Core.Streams;
 using IIIF.Presentation.V3;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Models.API.Manifest;
 using Repository.Paths;
 
 namespace Services.Manifests.AWS;
@@ -25,18 +26,26 @@ public class ManifestS3Manager(
         var manifest = await iiifS3.ReadIIIFFromS3<Manifest>(dbManifest, BucketLocationType.Staging, cancellationToken);
 
         // Future improvement would be to perform a copy without reading
-        string? stagedOriginal = null;
-        if (behaviour.CurrentValue.ShouldHaveStoredOriginal(dbManifest.Created))
-        {
-            var stagedOriginalStream =
-                await iiifS3.ReadStreamFromS3(dbManifest, BucketLocationType.OriginalStaging, cancellationToken);
-            if (!stagedOriginalStream.IsNull())
-            {
-                stagedOriginal = await stagedOriginalStream.ReadStreamAsStringAsync(cancellationToken);
-            }
-        }
+        var stagedOriginal = behaviour.CurrentValue.ShouldHaveStoredOriginal(dbManifest.Created)
+            ? await ReadString(dbManifest, BucketLocationType.OriginalStaging, cancellationToken)
+            : null;
 
         return new StagedManifest(manifest, stagedOriginal);
+    }
+
+    public Task<PresentationManifest?> ReadOriginalPayload(Models.Database.Collections.Manifest dbManifest,
+        CancellationToken cancellationToken)
+        => iiifS3.ReadIIIFFromS3<PresentationManifest>(dbManifest, BucketLocationType.Original, cancellationToken);
+
+    public Task<PresentationManifest?> ReadSavedManifest(Models.Database.Collections.Manifest dbManifest,
+        CancellationToken cancellationToken)
+        => iiifS3.ReadIIIFFromS3<PresentationManifest>(dbManifest, BucketLocationType.Default, cancellationToken);
+
+    private async Task<string?> ReadString(Models.Database.Collections.Manifest dbManifest,
+        BucketLocationType locationType, CancellationToken cancellationToken)
+    {
+        var stream = await iiifS3.ReadStreamFromS3(dbManifest, locationType, cancellationToken);
+        return stream.IsNull() ? null : await stream.ReadStreamAsStringAsync(cancellationToken);
     }
 
     public async Task SaveManifestInStorage(Manifest manifest, Models.Database.Collections.Manifest dbManifest,
@@ -85,6 +94,19 @@ public interface IManifestStorageManager
     /// Reads a manifest (and any stored original payload) from the staging location.
     /// </summary>
     public Task<StagedManifest> ReadStagedManifest(Models.Database.Collections.Manifest dbManifest,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the original payload stored alongside the manifest in the final location, or null if none is stored
+    /// or it can't be read.
+    /// </summary>
+    public Task<PresentationManifest?> ReadOriginalPayload(Models.Database.Collections.Manifest dbManifest,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the manifest saved to the final location, or null if not found or it can't be read.
+    /// </summary>
+    public Task<PresentationManifest?> ReadSavedManifest(Models.Database.Collections.Manifest dbManifest,
         CancellationToken cancellationToken);
 
     /// <summary>

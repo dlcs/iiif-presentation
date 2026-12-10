@@ -751,6 +751,22 @@ public class PresentationManifestValidatorTests
                  }
                  """.ToPresentation<PresentationManifest>())!;
 
+    [Theory]
+    [InlineData("flurb", "Index")] // unknown pipeline name
+    [InlineData("text", "Process")] // known pipeline name, but unknown action
+    public void Pipeline_Error_WhenPipelineUnknown(string name, string action)
+    {
+        var manifest = new PresentationManifest
+        {
+            Slug = "test",
+            Parent = "https://example.com/root",
+            Pipeline = [new PipelineItem { Name = name, Config = new PipelineConfig { Action = action } }]
+        };
+
+        var result = sut.TestValidate(manifest);
+        result.Errors.Should().ContainSingle(e => e.ErrorMessage.StartsWith("'pipeline' contains an unknown pipeline"));
+    }
+
     [Fact]
     public void TextPipeline_NoError_WhenOutputAndPdfCoverPageNotProvided()
     {
@@ -840,7 +856,9 @@ public class PresentationManifestValidatorTests
     public void TextPipeline_ConfigNotValidated_ForNonTextPipeline()
     {
         var result = sut.TestValidate(ManifestWithTextPipeline(["Thumbnails"], "not-a-uri", name: "other"));
-        result.Errors.Should().NotContain(e => e.PropertyName.StartsWith("Pipeline"));
+        result.Errors.Should().ContainSingle(e => e.PropertyName.StartsWith("Pipeline"))
+            .Which.ErrorMessage.Should().StartWith("'pipeline' contains an unknown pipeline",
+                "the pipeline is unknown, but its config isn't validated as a text pipeline's");
     }
 
     [Theory]
@@ -889,6 +907,8 @@ public class PresentationManifestValidatorTests
                                """.ToPresentation<PresentationManifest>())!;
 
         var result = sut.TestValidate(manifest);
-        result.Errors.Should().NotContain(e => e.PropertyName.StartsWith("Pipeline"));
+        result.Errors.Should().ContainSingle(e => e.PropertyName.StartsWith("Pipeline"))
+            .Which.ErrorMessage.Should().StartWith("'pipeline' contains an unknown pipeline",
+                "the pipeline is unknown, but its config isn't validated as a text pipeline's");
     }
 }
