@@ -662,9 +662,181 @@ public class ModifyManifestAssetUpdateTests : IClassFixture<PresentationAppFacto
         
         var canvasPainting = await dbContext.CanvasPaintings.FirstAsync(cp => cp.ManifestId == id);
         canvasPainting.Id.Should().NotBe(canvasId, "New canvasId minted as no id provided");
-        
+
         responseManifest.PaintedResources.First().CanvasPainting.CanvasId.Should()
             .Be($"http://localhost/1/canvases/{canvasPainting.Id}");
+    }
+
+    [Fact]
+    public async Task UpdateManifest_KeepsCanvasId_WhenSameAssetInSamePosition_CanvasIdNotSpecified()
+    {
+        // Arrange - re-sending an unchanged payload (e.g. GET then PUT, or reprocess) mustn't change canvas ids
+        var (slug, id, assetId, canvasId) = TestIdentifiers.SlugResourceAssetCanvas();
+
+        var initialCanvasPaintings = new List<CanvasPainting>
+        {
+            new()
+            {
+                Id = canvasId,
+                CanvasOrder = 0,
+                AssetId = new AssetId(Customer, NewlyCreatedSpace, assetId)
+            }
+        };
+
+        var testManifest = await dbContext.Manifests.AddTestManifest(id: id, slug: slug, canvasPaintings: initialCanvasPaintings,
+            batchId: TestIdentifiers.BatchId(), ingested: true, spaceId: NewlyCreatedSpace);
+        await dbContext.SaveChangesAsync();
+
+        var batchId = TestIdentifiers.BatchId();
+        var payload = $$"""
+                         {
+                             "type": "Manifest",
+                             "slug": "{{slug}}",
+                             "parent": "http://localhost/{{Customer}}/collections/root",
+                             "paintedResources": [
+                                 {
+                                     "asset": {
+                                         "id": "{{assetId}}",
+                                         "mediaType": "image/jpg"
+                                     }
+                                 },
+                                 {
+                                     "asset": {
+                                         "id": "{{assetId}}_2",
+                                         "batch": "{{batchId}}",
+                                         "mediaType": "image/jpg"
+                                     }
+                                 }
+                             ]
+                         }
+                         """;
+
+        var requestMessage =
+            HttpRequestMessageBuilder.GetPrivateRequest(HttpMethod.Put, $"{Customer}/manifests/{id}",
+                payload, dbContext.GetETag(testManifest));
+
+        // Act
+        var response = await httpClient.AsCustomer().SendAsync(requestMessage);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+
+        var canvasPaintings = await dbContext.CanvasPaintings.AsNoTracking().Where(cp => cp.ManifestId == id)
+            .OrderBy(cp => cp.CanvasOrder).ToListAsync();
+        canvasPaintings.Should().HaveCount(2);
+        canvasPaintings[0].Id.Should().Be(canvasId, "same asset in same position keeps its canvasId");
+        canvasPaintings[1].Id.Should().NotBe(canvasId, "new asset in a new position gets a new canvasId");
+    }
+
+    [Fact]
+    public async Task UpdateManifest_NewChoiceJoinsExistingCanvas_WhenCanvasIdNotSpecified()
+    {
+        // Arrange - existing canvas with 2 choices, payload adds a third choice, none specify canvasId
+        var (slug, id, assetId, canvasId) = TestIdentifiers.SlugResourceAssetCanvas();
+
+        var initialCanvasPaintings = new List<CanvasPainting>
+        {
+            new()
+            {
+                Id = canvasId, CanvasOrder = 0, ChoiceOrder = 1,
+                AssetId = new AssetId(Customer, NewlyCreatedSpace, $"{assetId}-1")
+            },
+            new()
+            {
+                Id = canvasId, CanvasOrder = 0, ChoiceOrder = 2,
+                AssetId = new AssetId(Customer, NewlyCreatedSpace, $"{assetId}-2")
+            }
+        };
+
+        var testManifest = await dbContext.Manifests.AddTestManifest(id: id, slug: slug, canvasPaintings: initialCanvasPaintings,
+            batchId: TestIdentifiers.BatchId(), ingested: true, spaceId: NewlyCreatedSpace);
+        await dbContext.SaveChangesAsync();
+
+        var batchId = TestIdentifiers.BatchId();
+        var payload = $$"""
+                         {
+                             "type": "Manifest",
+                             "slug": "{{slug}}",
+                             "parent": "http://localhost/{{Customer}}/collections/root",
+                             "paintedResources": [
+                                 {
+                                     "canvasPainting": { "canvasOrder": 0, "choiceOrder": 1 },
+                                     "asset": { "id": "{{assetId}}-1" }
+                                 },
+                                 {
+                                     "canvasPainting": { "canvasOrder": 0, "choiceOrder": 2 },
+                                     "asset": { "id": "{{assetId}}-2" }
+                                 },
+                                 {
+                                     "canvasPainting": { "canvasOrder": 0, "choiceOrder": 3 },
+                                     "asset": { "id": "{{assetId}}-3", "batch": "{{batchId}}" }
+                                 }
+                             ]
+                         }
+                         """;
+
+        var requestMessage =
+            HttpRequestMessageBuilder.GetPrivateRequest(HttpMethod.Put, $"{Customer}/manifests/{id}",
+                payload, dbContext.GetETag(testManifest));
+
+        // Act
+        var response = await httpClient.AsCustomer().SendAsync(requestMessage);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+
+        var canvasPaintings = await dbContext.CanvasPaintings.AsNoTracking().Where(cp => cp.ManifestId == id)
+            .ToListAsync();
+        canvasPaintings.Should().HaveCount(3).And.OnlyContain(cp => cp.Id == canvasId,
+            "existing choices keep their canvasId and the new choice joins that canvas");
+    }
+
+    [Fact]
+    public async Task UpdateManifest_CreatesNewCanvasId_WhenAssetMoved_CanvasIdNotSpecified()
+    {
+        // Arrange - a new asset is inserted before the existing one, so its implicit canvasOrder changes
+        var (slug, id, assetId, canvasId) = TestIdentifiers.SlugResourceAssetCanvas();
+
+        var initialCanvasPaintings = new List<CanvasPainting>
+        {
+            new()
+            {
+                Id = canvasId, CanvasOrder = 0,
+                AssetId = new AssetId(Customer, NewlyCreatedSpace, assetId)
+            }
+        };
+
+        var testManifest = await dbContext.Manifests.AddTestManifest(id: id, slug: slug, canvasPaintings: initialCanvasPaintings,
+            batchId: TestIdentifiers.BatchId(), ingested: true, spaceId: NewlyCreatedSpace);
+        await dbContext.SaveChangesAsync();
+
+        var batchId = TestIdentifiers.BatchId();
+        var payload = $$"""
+                         {
+                             "type": "Manifest",
+                             "slug": "{{slug}}",
+                             "parent": "http://localhost/{{Customer}}/collections/root",
+                             "paintedResources": [
+                                 { "asset": { "id": "{{assetId}}_new", "batch": "{{batchId}}" } },
+                                 { "asset": { "id": "{{assetId}}" } }
+                             ]
+                         }
+                         """;
+
+        var requestMessage =
+            HttpRequestMessageBuilder.GetPrivateRequest(HttpMethod.Put, $"{Customer}/manifests/{id}",
+                payload, dbContext.GetETag(testManifest));
+
+        // Act
+        var response = await httpClient.AsCustomer().SendAsync(requestMessage);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+
+        var canvasPaintings = await dbContext.CanvasPaintings.AsNoTracking().Where(cp => cp.ManifestId == id)
+            .ToListAsync();
+        canvasPaintings.Should().HaveCount(2).And.NotContain(cp => cp.Id == canvasId,
+            "moved asset is not matched without a canvasId");
     }
     
     [Fact]
