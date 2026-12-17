@@ -215,6 +215,42 @@ public class ReprocessManifestTests : IClassFixture<PresentationAppFactory<Progr
     }
 
     [Fact]
+    public async Task Reprocess_KeepsCanvasIds_WhenStoredOriginalPaintedResourcesHaveNoCanvasId()
+    {
+        // Arrange - canvasId was minted when the original (with no canvasId) was first processed
+        var id = TestIdentifiers.Id();
+        var assetId = TestIdentifiers.AssetId(id);
+        var canvasId = $"cp_{id}";
+        var dbManifest = (await dbContext.Manifests.AddTestManifest(id: id, canvasPaintings:
+        [
+            new DbCanvasPainting
+            {
+                Id = canvasId,
+                CanvasOrder = 0,
+                AssetId = assetId,
+                CustomerId = Customer,
+            }
+        ])).Entity;
+        await dbContext.SaveChangesAsync();
+
+        var original = JObject.Parse(dbManifest.ToPresentationManifest().AsJson());
+        original["paintedResources"] = JArray.Parse(
+            $$"""[ { "asset": { "id": "{{assetId.Asset}}", "space": {{assetId.Space}} } } ]""");
+        await PutManifestJson(id, new Manifest { Label = new LanguageMap("en", "stored") }.AsJson());
+        await PutManifestJson($"{id}/original", original.ToString());
+        A.CallTo(() => DLCSOrchestratorClient.RetrieveAssetsForManifest(Customer, id, A<CancellationToken>._))
+            .ReturnsLazily(() => ManifestTestCreator.New().WithCanvas(assetId, c => c.WithImage()).Build());
+
+        // Act
+        var response = await Reprocess(id, dbContext.GetETag(dbManifest));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var canvasPainting = await dbContext.CanvasPaintings.AsNoTracking().SingleAsync(cp => cp.ManifestId == id);
+        canvasPainting.Id.Should().Be(canvasId, "reprocessing an unchanged payload keeps the canvasId");
+    }
+
+    [Fact]
     public async Task Reprocess_UsesStoredOriginal_InPreferenceToStoredManifest()
     {
         var id = TestIdentifiers.Id();

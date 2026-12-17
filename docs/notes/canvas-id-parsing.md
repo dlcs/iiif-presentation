@@ -126,6 +126,12 @@ Additionally, in `items`, if the host is matched, but the resource is not, (for 
 
 In addition to how the id is retrieved from the payload itself, `paintedResource` is matched to a corresponding canvas in `items` when the `id` matches.  As this value in the database is _only_ the id and not a potential full URI, it does mean that the presentation API can match between slightly different values in the payload.  For example, if the canvas in `items` has an id of `https://presentation-api.com/1/canvases/someId`, it would match with a `paintedResource` `canvasId` of `someId`.
 
+When updating a manifest, a `paintedResource` without a `canvasId` keeps the existing canvas id if the same asset (same id and, if known, space) is in the same position (`canvasOrder` and `choiceOrder`). This means re-sending an unchanged payload (or reprocessing) doesn't change canvas ids. A new `paintedResource` at the same `canvasOrder` as a kept one (e.g. an added choice) joins that canvas.
+
+Otherwise a new canvas id is generated - specify `canvasId` to keep it. Note:
+* If `canvasOrder` isn't specified it is the `paintedResource`'s index, so adding or removing one shifts the position of those after it, and they get new canvas ids.
+* Existing canvas paintings that came from `items` (i.e. have a `canvasOriginalId`) are never matched this way.
+
 
 ## Short canvas id
 

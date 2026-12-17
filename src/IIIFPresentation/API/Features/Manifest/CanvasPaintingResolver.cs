@@ -86,12 +86,21 @@ public class CanvasPaintingResolver(
     {
         var processedCanvasPaintingIds = new List<int>(incomingCanvasPaintings.Count);
         var toInsert = new List<InterimCanvasPainting>();
-        
+        var assetMatchedCanvasIds = new Dictionary<int, string>();
+
         foreach (var incoming in incomingCanvasPaintings)
         {
-            UpdateCanvasPainting(existingCanvasPaintings, incoming, processedCanvasPaintingIds, toInsert, manifestSpace);
+            UpdateCanvasPainting(existingCanvasPaintings, incoming, processedCanvasPaintingIds, toInsert,
+                manifestSpace, assetMatchedCanvasIds);
         }
-        
+
+        // A new cp sharing a canvasOrder with one matched by asset is on that canvas (e.g. a new choice), so
+        // it takes that canvas' id rather than a new one
+        foreach (var cp in toInsert.Where(cp => string.IsNullOrEmpty(cp.Id) && cp.CanvasOriginalId == null))
+        {
+            if (assetMatchedCanvasIds.TryGetValue(cp.CanvasOrder, out var canvasId)) cp.Id = canvasId;
+        }
+
         // Delete canvasPaintings from DB that are not in payload
         foreach (var toRemove in existingCanvasPaintings
                      .Where(cp => !processedCanvasPaintingIds.Contains(cp.CanvasPaintingId)).ToList())
@@ -104,9 +113,10 @@ public class CanvasPaintingResolver(
     }
     
     private void UpdateCanvasPainting(List<CanvasPainting> existingCanvasPaintings, InterimCanvasPainting incoming,
-        List<int> processedCanvasPaintingIds, List<InterimCanvasPainting> toInsert, int? manifestSpace)
+        List<int> processedCanvasPaintingIds, List<InterimCanvasPainting> toInsert, int? manifestSpace,
+        Dictionary<int, string> assetMatchedCanvasIds)
     {
-        var candidates = GetCandidates(existingCanvasPaintings, incoming);
+        var candidates = GetCandidates(existingCanvasPaintings, incoming, manifestSpace);
         var matching = TryFindMatching(incoming, processedCanvasPaintingIds, candidates);
 
         if (matching == null)
@@ -130,12 +140,18 @@ public class CanvasPaintingResolver(
         {
             // Found matching DB record, update...
             logger.LogTrace("Updating canvasPaintingId {CanvasId}", matching.CanvasPaintingId);
+            if (string.IsNullOrEmpty(incoming.Id) && incoming.CanvasOriginalId == null)
+            {
+                assetMatchedCanvasIds.TryAdd(incoming.CanvasOrder, matching.Id);
+            }
+
             matching.UpdateFrom(incoming.ToCanvasPainting(manifestSpace));
             processedCanvasPaintingIds.Add(matching.CanvasPaintingId);
         }
     }
-    
-    private static List<CanvasPainting> GetCandidates(List<CanvasPainting> existingCanvasPaintings, InterimCanvasPainting incoming)
+
+    private static List<CanvasPainting> GetCandidates(List<CanvasPainting> existingCanvasPaintings,
+        InterimCanvasPainting incoming, int? manifestSpace)
     {
         if (incoming.Id is { Length: > 0 } incomingId)
         {
@@ -143,10 +159,27 @@ public class CanvasPaintingResolver(
             return existingCanvasPaintings.Where(cp => cp.Id == incomingId).ToList();
         }
 
-        // else match by original canvas id (if present, otherwise empty list)
+        // else match by original canvas id if present
+        if (incoming.CanvasOriginalId != null)
+        {
+            return existingCanvasPaintings.Where(cp => cp.CanvasOriginalId == incoming.CanvasOriginalId).ToList();
+        }
+
+        // else a paintedResource without canvasId - match the same asset in the same position, so that re-sending an
+        // unchanged payload (e.g. reprocess) keeps the canvas id
         return existingCanvasPaintings.Where(cp =>
-                incoming.CanvasOriginalId != null && cp.CanvasOriginalId == incoming.CanvasOriginalId)
+                cp.CanvasOriginalId == null && cp.CanvasOrder == incoming.CanvasOrder &&
+                cp.ChoiceOrder == incoming.ChoiceOrder && IsSameAsset(cp, incoming, manifestSpace))
             .ToList();
+    }
+
+    private static bool IsSameAsset(CanvasPainting existing, InterimCanvasPainting incoming, int? manifestSpace)
+    {
+        if (existing.AssetId == null || incoming.SuspectedAssetId == null) return false;
+
+        var space = incoming.SuspectedSpace ?? manifestSpace;
+        return existing.AssetId.Asset == incoming.SuspectedAssetId &&
+               (space == null || existing.AssetId.Space == space);
     }
 
     private CanvasPainting? TryFindMatching(InterimCanvasPainting incoming, List<int> processedCanvasPaintingIds,
